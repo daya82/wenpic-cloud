@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>WenPic 图片云盘</title>
+<title>WenPic 私有图片库</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#0b1220;color:#e8eefc}
 header{position:sticky;top:0;z-index:5;background:rgba(11,18,32,.92);backdrop-filter:blur(10px);padding:14px 16px;border-bottom:1px solid #22304d}
@@ -21,22 +21,19 @@ button{cursor:pointer}button:active{transform:scale(.98)}input[type=search]{flex
 .empty{text-align:center;color:#94a3b8;padding:50px 10px}
 @media(max-width:520px){.grid{grid-template-columns:repeat(2,1fr)}.card img{height:120px}}
 </style></head><body>
-<header><h1>Wen<span>Pic</span> 图片云盘</h1><div class="sub">免登录 · 点图直接传 · <span id="count">加载中</span></div></header>
+<header><h1>Wen<span>Pic</span> 私有图片库</h1><div class="sub">🔒 私有 · 只存这台手机 · 不公开 · <span id="count">加载中</span></div></header>
 <main>
-<div class="drop" id="drop"><b>📷 点这里选图片</b><p>选完自动保存，不用设置、不用 Token<br>也可拖拽 / 粘贴截图 · 自动压缩</p></div>
+<div class="drop" id="drop"><b>📷 点这里选图片</b><p>选完自动保存到这台手机，不上传、不公开<br>不用设置、不用 Token<br>也可拖拽 / 粘贴截图 · 自动压缩</p></div>
 <input type="file" id="file" accept="image/*" multiple hidden>
 <div id="queue"></div>
 <div class="row"><input type="search" id="q" placeholder="搜索文件名…"><select id="sort"><option value="new">最新在前</option><option value="old">最旧在前</option><option value="name">按名称</option></select><button id="refresh">刷新</button><button id="dlAll">⬇ 下载全部</button></div>
 <div class="grid" id="grid"></div><div class="empty" id="empty" hidden>还没有图片，点上面选一张。</div>
-<p class="warn">说明：图片先存进这台手机的浏览器（刷新不丢），同时自动传到国内免费图床拿直链（失败自动换备用图床），卡片上显示「☁️ 已上云」才有可分享链接；显示「📱 本机」表示云端没传上，点「传云端」可重试。清浏览器数据会清掉本机图片，重要图片请下载保存或确认已上云。不要传隐私图片到云端。</p>
+<p class="warn">🔒 私有说明：图片只保存在这台手机的浏览器里，不上传任何服务器，别人看不到，也没有公开链接。刷新、关掉重开都还在；但换手机看不到，清浏览器数据会删掉。重要图片请点「下载」存进相册备份。</p>
 </main>
 <div id="toast"></div>
 <script>
-const OWNER='daya82',REPO='wenpic-cloud',BRANCH='main';
 const $=id=>document.getElementById(id);let items=[];
 function toast(s){$('toast').textContent=s;$('toast').style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').style.display='none',2800)}
-const cdn=p=>`https://cdn.jsdelivr.net/gh/${OWNER}/${REPO}@${BRANCH}/${p}`;
-const raw=p=>`https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${p}`;
 const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function fmt(n){return n>1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB'}
 // IndexedDB 本机存储
@@ -51,74 +48,36 @@ const idbPut=x=>idb('readwrite',st=>st.put(x));
 const idbDel=id=>idb('readwrite',st=>st.delete(id));
 async function load(){
  let local=[];
- try{local=(await idbAll()).map(x=>({...x,src:URL.createObjectURL(x.blob),local:true}))}catch(e){}
- let remote=[];
- try{const r=await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/git/trees/${BRANCH}?recursive=1`);
-  if(r.ok){const tree=await r.json();
-   remote=tree.tree.filter(x=>x.type==='blob'&&x.path.startsWith('images/')&&/\.(jpe?g|png|gif|webp|avif|svg)$/i.test(x.path))
-    .map(x=>({id:'gh:'+x.path,name:x.path.split('/').pop(),size:x.size||0,url:cdn(x.path),src:cdn(x.path),ts:0,local:false}))}}catch(e){}
- items=[...local,...remote];render()}
+ try{local=(await idbAll()).map(x=>({id:x.id,name:x.name,size:x.size,blob:x.blob,ts:x.ts,src:URL.createObjectURL(x.blob),local:true}))}catch(e){}
+ items=local;render()}
 function render(){let a=items.filter(x=>x.name.toLowerCase().includes($('q').value.toLowerCase()));
  const s=$('sort').value;
  a.sort((x,y)=>s==='name'?x.name.localeCompare(y.name):s==='old'?(x.ts-y.ts)||x.name.localeCompare(y.name):(y.ts-x.ts)||y.name.localeCompare(x.name));
  $('count').textContent=`共 ${items.length} 张`;
  $('empty').hidden=a.length>0;
- $('grid').innerHTML=a.map(x=>`<div class="card"><a href="${esc(x.url||x.src)}" target="_blank"><img loading="lazy" src="${esc(x.src)}"></a>
- <div class="meta"><b>${esc(x.name)}</b>${fmt(x.size)}<br><span class="badge">${x.url?'☁️ 已上云':'📱 本机'}</span></div>
+ $('grid').innerHTML=a.map(x=>`<div class="card"><a href="${esc(x.src)}" target="_blank"><img loading="lazy" src="${esc(x.src)}"></a>
+ <div class="meta"><b>${esc(x.name)}</b>${fmt(x.size)}<br><span class="badge">🔒 私有 · 本机</span></div>
  <div class="actions"><button class="dl" data-act="dl" data-id="${esc(x.id)}">⬇ 下载</button>
- ${x.url?`<button data-act="copy" data-id="${esc(x.id)}">复制链接</button>`:`<button data-act="cloud" data-id="${esc(x.id)}">☁️ 传云端</button>`}
  <button data-act="del" data-id="${esc(x.id)}">删除</button></div></div>`).join('')}
 $('grid').onclick=e=>{const b=e.target.closest('button');if(!b)return;
  const x=items.find(i=>i.id===b.dataset.id);if(!x)return;
- ({dl:()=>download(x),copy:()=>copy(x.url),cloud:()=>cloudUp(x,true),del:()=>del(x)})[b.dataset.act]()};
-async function copy(s){try{await navigator.clipboard.writeText(s);toast('已复制链接')}catch{prompt('复制这个链接',s)}}
+ ({dl:()=>download(x),del:()=>del(x)})[b.dataset.act]()};
 async function download(x){toast('下载中…');
- try{const blob=x.local?x.blob:await(await fetch(x.url)).blob();
+ try{const blob=x.blob;
   const file=new File([blob],x.name,{type:blob.type||'image/jpeg'});
   if(/iPhone|iPad|Android/i.test(navigator.userAgent)&&navigator.canShare&&navigator.canShare({files:[file]})){
    await navigator.share({files:[file],title:x.name});toast('选「存储图像」即可保存');return}
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=x.name;
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast('已开始下载');
- }catch(e){if(e.name==='AbortError')return;toast('下载失败，改为打开原图，长按保存');window.open(x.url||x.src,'_blank')}}
+ }catch(e){if(e.name==='AbortError')return;toast('下载失败，改为打开原图，长按保存');window.open(x.src,'_blank')}}
 $('dlAll').onclick=async()=>{if(!items.length)return toast('还没有图片');
  if(!confirm(`下载全部 ${items.length} 张？会逐张保存。`))return;
  for(let i=0;i<items.length;i++){toast(`下载 ${i+1}/${items.length}…`);await download(items[i]);
   await new Promise(r=>setTimeout(r,600))}toast('全部下载完成')};
-async function del(x){if(!confirm('删除这张图片？'+(x.local?'':'（只从本机列表隐藏，云端文件还在）')))return;
- if(x.local){await idbDel(x.id)}
- else{const h=JSON.parse(localStorage.getItem('wenpic_hidden')||'[]');h.push(x.id);localStorage.setItem('wenpic_hidden',JSON.stringify(h))}
- toast('已删除');load()}
-// 匿名云端上传：国内图床优先，失败自动换备用（免账号免 Token）
-// 实测 2026-12-16：img.scdn.io 跨域头 *、返回国内 CDN 直链；catbox 国内连不上、
-// telegra.ph/upload 已失效、uapis.cn 跨域必须带 Key，故不用。
-async function postForm(url,fd,ms){const ctl=new AbortController();
- const t=setTimeout(()=>ctl.abort(),ms);
- try{const r=await fetch(url,{method:'POST',body:fd,signal:ctl.signal});
-  const text=await r.text();let j=null;try{j=JSON.parse(text)}catch{}
-  if(!r.ok)throw new Error((j&&(j.message||j.error))||text.slice(0,60)||('HTTP '+r.status));
-  return{j,text:text.trim()}}finally{clearTimeout(t)}}
-const HOSTS=[
- {name:'国内图床',try:async x=>{const fd=new FormData();fd.append('image',x.blob,x.name);
-   const{j}=await postForm('https://img.scdn.io/api/v1.php',fd,60000);
-   return j&&(j.url||(j.data&&j.data.url))}},
- {name:'备用图床',try:async x=>{const fd=new FormData();fd.append('file',x.blob,x.name);
-   const{j}=await postForm('https://sxcu.net/api/files/create',fd,45000);
-   return j&&j.url}},
- {name:'备用云端',try:async x=>{const fd=new FormData();
-   fd.append('file',x.blob,'wenpic-'+Date.now()+'.jpg');
-   const{j}=await postForm('https://tmpfiles.org/api/v1/upload',fd,45000);
-   const u=j&&j.data&&j.data.url;
-   return u?u.replace('tmpfiles.org/','tmpfiles.org/dl/'):u}},
-];
-async function cloudUp(x,manual){
- for(const h of HOSTS){
-  try{const url=await h.try(x);
-   if(!url||!/^https?:\/\//.test(url))continue;
-   x.url=url;await idbPut({id:x.id,name:x.name,size:x.size,blob:x.blob,url,ts:x.ts});
-   toast('☁️ 已上云（'+h.name+'），链接可分享');render();return true;
-  }catch(e){/* 换下一家 */}}
- if(manual)toast('云端没传上（网络问题），图片已存本机，可稍后点「传云端」重试');
- return false}
+async function del(x){if(!confirm('删除这张图片？'))return;
+ await idbDel(x.id);toast('已删除');load()}
+// 私有版：不上传任何服务器
+
 async function compress(file){if(file.type==='image/gif'||file.type==='image/svg+xml'||file.size<400000)return{blob:file,name:file.name};
  try{const img=await createImageBitmap(file);const s=Math.min(1,1920/Math.max(img.width,img.height));
   const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);
@@ -130,10 +89,8 @@ async function handle(files){files=files.filter(f=>f.type.startsWith('image/'));
   row.innerHTML=`<img src="${URL.createObjectURL(f)}"><div style="flex:1">${esc(f.name)}<div class="bar"><i></i></div></div><span>保存中…</span>`;
   $('queue').append(row);const bar=row.querySelector('i'),st=row.querySelector('span');
   try{const{blob,name}=await compress(f);bar.style.width='60%';
-   const x={id:Date.now()+'-'+Math.random().toString(36).slice(2,8),name,size:blob.size,blob,url:'',ts:Date.now()};
-   await idbPut(x);bar.style.width='85%';st.textContent='✅ 已保存，传云端…';
-   const ok=await cloudUp({...x},false);
-   bar.style.width='100%';st.textContent=ok?'✅ 已上云':'✅ 已存本机';
+   const x={id:Date.now()+'-'+Math.random().toString(36).slice(2,8),name,size:blob.size,blob,ts:Date.now()};
+   await idbPut(x);bar.style.width='100%';st.textContent='✅ 已私有保存';
   }catch(e){st.textContent='❌ '+e.message}
   setTimeout(()=>row.remove(),3500);await load()}}
 const drop=$('drop');drop.onclick=()=>$('file').click();
@@ -141,9 +98,5 @@ $('file').onchange=e=>{handle([...e.target.files]);e.target.value=''};
 ['dragover','dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.toggle('on',ev==='dragover');if(ev==='drop')handle([...e.dataTransfer.files])}));
 addEventListener('paste',e=>{const f=[...e.clipboardData.files].filter(x=>x.type.startsWith('image/'));if(f.length)handle(f)});
 $('refresh').onclick=load;$('q').oninput=render;$('sort').onchange=render;
-// 隐藏已删的云端图
-const _load=load;load=async()=>{await _load();
- const h=new Set(JSON.parse(localStorage.getItem('wenpic_hidden')||'[]'));
- if(h.size){items=items.filter(x=>!h.has(x.id));render()}};
 load();
 </script></body></html>
