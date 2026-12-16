@@ -1,0 +1,98 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>WenPic 图片云盘</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#0b1220;color:#e8eefc}
+header{position:sticky;top:0;z-index:5;background:rgba(11,18,32,.92);backdrop-filter:blur(10px);padding:14px 16px;border-bottom:1px solid #22304d;display:flex;justify-content:space-between;align-items:center}
+h1{font-size:20px;margin:0}h1 span{color:#38bdf8}.sub{font-size:12px;color:#94a3b8;margin-top:2px}
+main{max-width:1100px;margin:auto;padding:16px}
+.drop{border:2px dashed #33507e;border-radius:18px;padding:28px 16px;text-align:center;background:#0f1a2e;cursor:pointer}
+.drop.on{border-color:#38bdf8;background:#12314d}.drop b{font-size:18px}.drop p{color:#94a3b8;font-size:13px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}button,input,select{background:#16263f;color:#e8eefc;border:1px solid #2b4166;border-radius:10px;padding:10px 12px;font-size:14px}
+button{cursor:pointer}button.pri{background:#0284c7;border-color:#0284c7;font-weight:700}button:active{transform:scale(.98)}
+input[type=search]{flex:1;min-width:140px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.card{background:#101c30;border:1px solid #22304d;border-radius:14px;overflow:hidden}.card img{width:100%;height:130px;object-fit:cover;display:block;background:#1e293b}
+.meta{padding:9px;font-size:12px;color:#aebdd6;word-break:break-all}.meta b{color:#e8eefc;display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.actions{display:flex;gap:6px;padding:0 9px 10px}.actions button{flex:1;padding:7px 2px;font-size:12px}
+#queue{display:grid;gap:8px;margin:12px 0}.q{display:flex;gap:10px;align-items:center;background:#101c30;padding:8px;border-radius:12px;font-size:13px}.q img{width:52px;height:52px;object-fit:cover;border-radius:8px}
+.bar{height:6px;background:#22304d;border-radius:9px;overflow:hidden;flex:1}.bar i{display:block;height:100%;background:#38bdf8;width:0}
+dialog{background:#101c30;color:#e8eefc;border:1px solid #33507e;border-radius:16px;max-width:92vw;width:520px}dialog::backdrop{background:rgba(0,0,0,.7)}
+dialog input{width:100%;margin:8px 0}dialog a{color:#38bdf8}.warn{color:#fbbf24;font-size:13px;line-height:1.6}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#e8eefc;color:#0b1220;padding:10px 16px;border-radius:99px;font-weight:700;display:none;z-index:9;max-width:92vw;text-align:center}
+.empty{text-align:center;color:#94a3b8;padding:50px 10px}
+@media(max-width:520px){.grid{grid-template-columns:repeat(2,1fr)}.card img{height:120px}}
+</style></head><body>
+<header><div><h1>Wen<span>Pic</span> 图片云盘</h1><div class="sub">免费 · 持久保存 · CDN 直链 · <span id="count">加载中</span></div></div><button id="setBtn">⚙ 设置</button></header>
+<main>
+<div class="drop" id="drop"><b>📷 点这里选图片上传</b><p>也可拖拽 / 粘贴截图 · 自动压缩到 1920px · 上传后永久保存在 GitHub 仓库</p></div>
+<input type="file" id="file" accept="image/*" multiple hidden>
+<div id="queue"></div>
+<div class="row"><input type="search" id="q" placeholder="搜索文件名…"><select id="sort"><option value="new">最新在前</option><option value="old">最旧在前</option><option value="name">按名称</option></select><button id="refresh">刷新</button></div>
+<div class="grid" id="grid"></div><div class="empty" id="empty" hidden>还没有图片，先上传一张。</div>
+<p class="warn">⚠️ 图片存放在公开仓库，拿到链接的人都能看，不要上传隐私图片。单张建议压缩后 &lt; 5MB；仓库建议控制在 1GB 内，够存约 2000–5000 张压缩图。</p>
+</main>
+<dialog id="dlg"><h3>上传设置（只需一次）</h3>
+<p style="line-height:1.7;font-size:14px">1. 打开 <a href="https://github.com/settings/personal-access-tokens/new" target="_blank">GitHub 创建 Token</a><br>
+2. Repository access 选 <b>Only select repositories → wenpic-cloud</b><br>
+3. Permissions → Contents 选 <b>Read and write</b><br>
+4. 生成后粘贴到下面。Token 只保存在你这台设备浏览器里，不上传到别处。</p>
+<input id="token" type="password" placeholder="github_pat_…">
+<div class="row"><button class="pri" id="saveToken">保存</button><button id="clearToken">清除</button><button onclick="dlg.close()">关闭</button></div></dialog>
+<div id="toast"></div>
+<script>
+const OWNER='daya82',REPO='wenpic-cloud',BRANCH='main';
+const $=id=>document.getElementById(id);let items=[];
+const token=()=>localStorage.getItem('wenpic_token')||'';
+function toast(s){$('toast').textContent=s;$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2600)}
+const cdn=p=>`https://cdn.jsdelivr.net/gh/${OWNER}/${REPO}@${BRANCH}/${p}`;
+const raw=p=>`https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${p}`;
+async function api(path,opt={}){const h={Accept:'application/vnd.github+json',...(opt.headers||{})};if(token())h.Authorization='Bearer '+token();
+ const r=await fetch('https://api.github.com'+path,{...opt,headers:h});if(!r.ok)throw new Error((await r.json().catch(()=>({}))).message||('HTTP '+r.status));return r.status===204?null:r.json()}
+async function load(){ $('count').textContent='加载中';
+ try{const tree=await api(`/repos/${OWNER}/${REPO}/git/trees/${BRANCH}?recursive=1`);
+  items=tree.tree.filter(x=>x.type==='blob'&&x.path.startsWith('images/')&&/\.(jpe?g|png|gif|webp|avif|svg)$/i.test(x.path))
+   .map(x=>({path:x.path,name:x.path.split('/').pop(),size:x.size||0}));
+  render();}catch(e){$('count').textContent='加载失败';toast('加载失败：'+e.message)}}
+function fmt(n){return n>1048576?(n/1048576).toFixed(1)+' MB':Math.round(n/1024)+' KB'}
+function render(){let a=items.filter(x=>x.name.toLowerCase().includes($('q').value.toLowerCase()));
+ if($('sort').value==='new')a.sort((x,y)=>y.name.localeCompare(x.name));else if($('sort').value==='old')a.sort((x,y)=>x.name.localeCompare(y.name));else a.sort((x,y)=>x.name.localeCompare(y.name));
+ $('count').textContent=`共 ${items.length} 张 · ${fmt(items.reduce((s,x)=>s+x.size,0))}`;
+ $('empty').hidden=a.length>0;
+ $('grid').innerHTML=a.map(x=>`<div class="card"><a href="${cdn(x.path)}" target="_blank"><img loading="lazy" src="${cdn(x.path)}" onerror="this.src='${raw(x.path)}'"></a>
+ <div class="meta"><b>${x.name}</b>${fmt(x.size)}</div>
+ <div class="actions"><button onclick="copy('${cdn(x.path)}')">复制链接</button><button onclick="copy('![${x.name}](${cdn(x.path)})')">Markdown</button><button onclick="del('${x.path}')">删除</button></div></div>`).join('')}
+async function copy(s){try{await navigator.clipboard.writeText(s);toast('已复制链接')}catch{prompt('复制这个链接',s)}}
+async function del(p){if(!token())return openSet();if(!confirm('删除这张图片？'))return;
+ try{const f=await api(`/repos/${OWNER}/${REPO}/contents/${p}`);await api(`/repos/${OWNER}/${REPO}/contents/${p}`,{method:'DELETE',body:JSON.stringify({message:'delete '+p,sha:f.sha,branch:BRANCH})});toast('已删除');load()}catch(e){toast('删除失败：'+e.message)}}
+function openSet(){$('token').value=token();$('dlg').showModal()}
+$('setBtn').onclick=openSet;
+$('saveToken').onclick=()=>{localStorage.setItem('wenpic_token',$('token').value.trim());$('dlg').close();toast('已保存，可以上传了')};
+$('clearToken').onclick=()=>{localStorage.removeItem('wenpic_token');$('token').value='';toast('已清除')};
+$('refresh').onclick=load;$('q').oninput=render;$('sort').onchange=render;
+const drop=$('drop');drop.onclick=()=>$('file').click();
+$('file').onchange=e=>handle([...e.target.files]);
+['dragover','dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.toggle('on',ev==='dragover');if(ev==='drop')handle([...e.dataTransfer.files])}));
+addEventListener('paste',e=>{const f=[...e.clipboardData.files].filter(x=>x.type.startsWith('image/'));if(f.length)handle(f)});
+async function compress(file){if(file.type==='image/gif'||file.type==='image/svg+xml'||file.size<400000)return{blob:file,ext:(file.name.split('.').pop()||'jpg').toLowerCase()};
+ const img=await createImageBitmap(file);const s=Math.min(1,1920/Math.max(img.width,img.height));
+ const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);
+ c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+ const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.86));return{blob,ext:'jpg'}}
+const b64=blob=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(blob)});
+async function handle(files){files=files.filter(f=>f.type.startsWith('image/'));if(!files.length)return;
+ if(!token()){toast('先设置一次上传 Token');openSet();return}
+ for(const f of files){const row=document.createElement('div');row.className='q';
+  row.innerHTML=`<img src="${URL.createObjectURL(f)}"><div style="flex:1">${f.name}<div class="bar"><i></i></div></div><span>压缩中…</span>`;
+  $('queue').append(row);const bar=row.querySelector('i'),st=row.querySelector('span');
+  try{const{blob,ext}=await compress(f);bar.style.width='45%';st.textContent='上传中 '+fmt(blob.size);
+   const d=new Date(),pad=n=>String(n).padStart(2,'0');
+   const stamp=`${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+   const safe=f.name.replace(/\.[^.]+$/,'').replace(/[^\w\u4e00-\u9fff-]+/g,'-').slice(0,40)||'image';
+   const path=`images/${d.getFullYear()}/${pad(d.getMonth()+1)}/${stamp}-${safe}.${ext}`;
+   await api(`/repos/${OWNER}/${REPO}/contents/${encodeURI(path)}`,{method:'PUT',body:JSON.stringify({message:'upload '+path,content:await b64(blob),branch:BRANCH})});
+   bar.style.width='100%';st.textContent='✅ 完成';await copy(cdn(path));
+  }catch(e){st.textContent='❌ '+e.message}
+  setTimeout(()=>row.remove(),4000)}
+ load()}
+load();
+</script></body></html>
