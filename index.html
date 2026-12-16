@@ -1,5 +1,6 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
+<link rel="preconnect" href="https://api.github.com" crossorigin>
 <title>WenPic 私人图片云盘</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#0b1220;color:#e8eefc}
@@ -66,6 +67,7 @@ input[type=search]{flex:1;min-width:140px}
 <div class="row"><input type="search" id="q" placeholder="搜索文件名…">
 <select id="sort"><option value="new">最新在前</option><option value="old">最旧在前</option><option value="name">按名称</option></select>
 <select id="fmt" title="下载或转存时转换格式"><option value="">原格式</option><option value="image/jpeg">转 JPG</option><option value="image/png">转 PNG</option><option value="image/webp">转 WebP</option></select>
+<select id="resize" title="改图片大小：上传、下载、转存时按最长边缩放"><option value="0">原尺寸</option><option value="1920">最长边 1920</option><option value="1280">最长边 1280</option><option value="800">最长边 800</option><option value="480">最长边 480</option></select>
 <button id="refresh">🔄 同步</button><button id="dlAll">⬇ 下载全部</button></div>
 <div class="grid" id="grid"></div><div class="empty" id="empty" hidden>还没有图片，点上面选一张。</div>
 <p class="warn">☁️ 图片先在你的设备上用密码加密，再存进私有云端库；云端只有密文，没有账号密码谁都看不到。账号密码不要给别人——给了对方就能看全部图片。</p>
@@ -76,7 +78,7 @@ input[type=search]{flex:1;min-width:140px}
 const $=id=>document.getElementById(id);
 const OWNER='daya82',PRIV='wenpic-private',API='https://api.github.com';
 let account='',token='',imgKey=null,items=[],indexSha=null,vault=null;
-let knownIds=new Set(),deletedIds=new Set(),refreshing=false,lastSync=0,uploading=0;
+let knownIds=new Set(),deletedIds=new Set(),refreshing=false,lastSync=0,uploading=0,indexEtag=null,migrateChecked=false;
 function toast(s,ms=3200){const t=$('toast');t.textContent=s;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',ms)}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>n>1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
@@ -111,13 +113,16 @@ async function gh(path,opts={},raw=false){
  const r=await fetch(API+path,{...opts,headers:{Authorization:'Bearer '+token,
   Accept:raw?'application/vnd.github.raw+json':'application/vnd.github+json',
   'X-GitHub-Api-Version':'2022-11-28',...(opts.headers||{})}});
+ if(r.status===304)return{notModified:true};
  if(r.status===404)return null;
  if(!r.ok){const e=new Error(
   r.status===401?'云端钥匙失效，请联系 Muse 重新开通':
   (r.status===403&&(r.headers.get('x-ratelimit-remaining')==='0'||r.headers.get('retry-after')))?'云端请求太频繁，稍等一分钟再同步':
   '云端请求失败（HTTP '+r.status+'），检查网络后重试');
   e.status=r.status;throw e}
- return raw?r.arrayBuffer():r.json();
+ const j=raw?await r.arrayBuffer():await r.json();
+ if(opts.wantEtag)return{data:j,etag:r.headers.get('etag')};
+ return j;
 }
 async function ghPut(path,buf,msg,sha){
  const body={message:msg,content:b64(buf)};if(sha)body.sha=sha;
@@ -140,9 +145,13 @@ async function parseIndexBuf(buf){
  err.code='index';throw err;
 }
 async function loadIndex(){
- // 一次请求同时拿内容和 sha，避免多设备同时同步时 sha 与内容对不上、覆盖对方
- const j=await gh(`/repos/${OWNER}/${PRIV}/contents/index.enc`);
- if(!j){indexSha=null;return[]}
+ // 一次请求同时拿内容和 sha；带 ETag 条件请求，没变化时云端回 304，同步几乎不用等
+ const res=await gh(`/repos/${OWNER}/${PRIV}/contents/index.enc`,
+  {wantEtag:true,priority:'high',headers:indexEtag?{'If-None-Match':indexEtag}:{}});
+ if(res&&res.notModified)return null; // null = 索引没变化，调用方保持现有列表
+ const j=res&&res.data;
+ if(!j){indexSha=null;indexEtag=null;return[]}
+ indexEtag=res.etag;
  indexSha=j.sha;
  if(j.content){
   try{return await parseIndexBuf(unb64(j.content))}
@@ -159,12 +168,12 @@ async function loadIndex(){
 async function saveIndex(){
  const write=async()=>{
   const buf=await encBytes(imgKey,enc8(JSON.stringify({items:items.map(({blob,src,...m})=>m)})));
-  indexSha=await ghPut('index.enc',buf,'wenpic index',indexSha);
+  indexSha=await ghPut('index.enc',buf,'wenpic index',indexSha);indexEtag=null;
   knownIds=new Set(items.map(x=>x.id))};
  try{await write()}
  catch(e){
   if(e.status!==409&&e.status!==422)throw e; // 只有版本冲突才合并重试，限流/断网不硬重试
-  const remote=await loadIndex(); // 另一台刚改过：合并两边，不覆盖对方新图
+  const remote=(await loadIndex())||items.filter(x=>knownIds.has(x.id)); // 另一台刚改过：合并两边，不覆盖对方新图
   const byId=new Map(remote.map(r=>[r.id,r]));
   for(const x of items)byId.set(x.id,{...byId.get(x.id),...x});
   items=[...byId.values()].filter(x=>!deletedIds.has(x.id));
@@ -182,6 +191,7 @@ async function idb(store,mode,fn){const db=await dbp;return new Promise((res,rej
 const localAll=()=>idb('imgs','readonly',s=>s.getAll()).catch(()=>[]);
 const localPut=x=>idb('imgs','readwrite',s=>s.put(x));
 const cacheGet=id=>idb('cache','readonly',s=>s.get(id)).catch(()=>null);
+const cacheAll=()=>idb('cache','readonly',s=>s.getAll()).catch(()=>[]);
 const cachePut=x=>idb('cache','readwrite',s=>s.put(x)).catch(()=>{});
 
 // ---- 记住登录：会话用本机不可导出钥匙加密存，不明文存 ----
@@ -256,13 +266,20 @@ function render(){
  a.sort((x,y)=>s==='name'?x.name.localeCompare(y.name):s==='old'?(x.ts-y.ts):(y.ts-x.ts));
  $('count').textContent=`${account} · 共 ${items.length} 张`;
  $('empty').hidden=a.length>0;
- $('grid').innerHTML=a.map(x=>`<div class="card">${x.src?`<a href="${esc(x.src)}" target="_blank"><img loading="lazy" src="${esc(x.src)}"></a>`:'<div style="height:130px;display:grid;place-items:center;color:#94a3b8">同步中…</div>'}
+ $('grid').innerHTML=a.map(x=>{const pic=x.src||x.thumb;return `<div class="card">${pic?`<a href="${esc(x.src||'#')}" data-open="${esc(x.id)}" target="_blank"><img loading="lazy" decoding="async" src="${esc(pic)}"></a>`:'<div style="height:130px;display:grid;place-items:center;color:#94a3b8">同步中…</div>'}
  <div class="meta"><b>${esc(x.name)}</b>${fmt(x.size)}<br><span class="badge">☁️ 云端私有</span></div>
  <div class="actions"><button class="dl" data-act="dl" data-id="${esc(x.id)}">⬇ 下载</button>
  <button data-act="conv" data-id="${esc(x.id)}">转格式</button>
- <button data-act="del" data-id="${esc(x.id)}">删除</button></div></div>`).join('');
+ <button data-act="del" data-id="${esc(x.id)}">删除</button></div></div>`}).join('');
 }
-$('grid').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+let renderQueued=false;
+function renderSoon(){if(renderQueued)return;renderQueued=true;
+ requestAnimationFrame(()=>{renderQueued=false;render()})}
+$('grid').onclick=e=>{const a=e.target.closest('a[data-open]');
+ if(a&&a.getAttribute('href')==='#'){e.preventDefault();
+  const x=items.find(i=>i.id===a.dataset.open);
+  if(x){toast('加载原图…');ensureBlob(x).then(()=>{render();window.open(x.src,'_blank')}).catch(err=>toast('加载失败：'+err.message))}return}
+ const b=e.target.closest('button');if(!b)return;
  const x=items.find(i=>i.id===b.dataset.id);if(!x)return;
  if(b.dataset.act==='dl')download(x);else if(b.dataset.act==='conv')convertAndSave(x);else del(x)};
 async function ensureBlob(x){
@@ -275,15 +292,40 @@ async function ensureBlob(x){
  x.blob=new Blob([plain],{type:x.type||'image/jpeg'});x.src=URL.createObjectURL(x.blob);
  cachePut({id:x.id,blob:x.blob});return x.blob;
 }
-async function hydrate(){let i=0;
- const worker=async()=>{while(i<items.length){const x=items[i++];
-  try{await ensureBlob(x);render()}catch(e){}}};
- await Promise.all([worker(),worker(),worker()]);
+async function makeThumb(blob){
+ try{const img=await createImageBitmap(blob);
+  const sc=Math.min(1,240/Math.max(img.width,img.height));
+  if(sc>=1&&blob.size<30000)return null; // 本来就小，不用缩略图
+  const c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(img.width*sc));c.height=Math.max(1,Math.round(img.height*sc));
+  c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  if(img.close)img.close();
+  const t=await new Promise(r=>c.toBlob(r,'image/jpeg',.55));
+  if(!t||t.size>24000)return null;
+  return 'data:image/jpeg;base64,'+b64(await t.arrayBuffer())}catch(e){return null}
+}
+async function hydrate(){
+ // 先一次性读本机缓存（一个事务），有缓存的立刻显示，不逐张等数据库
+ const cached=new Map((await cacheAll()).map(c=>[c.id,c.blob]));
+ let shown=false;
+ for(const x of items)if(!x.src&&cached.has(x.id)){x.blob=cached.get(x.id);x.src=URL.createObjectURL(x.blob);shown=true}
+ if(shown)render();
+ const missing=items.filter(x=>!x.blob);
+ let i=0,thumbDirty=false;
+ const worker=async()=>{while(i<missing.length){const x=missing[i++];
+  try{await ensureBlob(x);renderSoon();
+   if(!x.thumb){const t=await makeThumb(x.blob);if(t){x.thumb=t;thumbDirty=true}}
+  }catch(e){}}};
+ await Promise.all([worker(),worker(),worker(),worker()]);
+ render();
+ // 给旧图补缩略图进索引：以后别的设备同步不用下载原图就能先看到图
+ if(thumbDirty&&!uploading)saveIndex().catch(()=>{});
 }
 // ---- 转格式 JPG / PNG / WebP（本机转换，不经第三方）----
 const FMT_EXT={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
-async function convertBlob(blob,mime,name){
- if(!mime||blob.type===mime)return{blob,name};
+async function convertBlob(blob,mime,name,maxDim=0){
+ mime=mime||blob.type||'image/jpeg';
+ if(blob.type===mime&&!maxDim)return{blob,name};
  let src,w,h;
  try{src=await createImageBitmap(blob);w=src.width;h=src.height}
  catch(e){src=new Image();src.src=URL.createObjectURL(blob);
@@ -291,27 +333,29 @@ async function convertBlob(blob,mime,name){
    throw new Error('这张图这台浏览器解不开（HEIC 常见），换 JPG/PNG 再传')}
   w=src.naturalWidth||1024;h=src.naturalHeight||1024}
  if(!w||!h)throw new Error('图片尺寸读不到，无法转格式');
- const c=document.createElement('canvas');c.width=w;c.height=h;
+ if(maxDim&&Math.max(w,h)<=maxDim&&blob.type===mime){if(src.close)src.close();if(src.src)URL.revokeObjectURL(src.src);return{blob,name}}
+ const sc=maxDim?Math.min(1,maxDim/Math.max(w,h)):1;
+ const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*sc));c.height=Math.max(1,Math.round(h*sc));
  const ctx=c.getContext('2d');
- if(mime==='image/jpeg'){ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h)} // JPG 无透明，垫白底
- ctx.drawImage(src,0,0,w,h);
+ if(mime==='image/jpeg'){ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height)} // JPG 无透明，垫白底
+ ctx.drawImage(src,0,0,c.width,c.height);
  if(src.close)src.close();
  if(src.src)URL.revokeObjectURL(src.src);
  const out=await new Promise(r=>c.toBlob(r,mime,.92));
- if(!out||out.type!==mime)throw new Error('这台浏览器不支持转 '+FMT_EXT[mime].toUpperCase()+'，换 JPG 或 PNG');
+ if(!out||out.type!==mime)throw new Error('这台浏览器不支持转 '+(FMT_EXT[mime]||mime).toUpperCase()+'，换 JPG 或 PNG');
  return{blob:out,name:name.replace(/\.[^.]+$/,'')+'.'+FMT_EXT[mime]};
 }
 async function convertAndSave(x){
- const mime=$('fmt').value;
- if(!mime)return toast('先在上面选「转 JPG / PNG / WebP」，再点转格式');
- if((x.type||'')===mime)return toast('这张已经是 '+FMT_EXT[mime].toUpperCase()+' 了');
- toast('转格式中…');
- try{const{blob,name}=await convertBlob(await ensureBlob(x),mime,x.name);
+ const mime=$('fmt').value,maxDim=+$('resize').value||0;
+ if(!mime&&!maxDim)return toast('先在上面选转格式或改大小（最长边），再点转格式');
+ if(mime&&(x.type||'')===mime&&!maxDim)return toast('这张已经是 '+FMT_EXT[mime].toUpperCase()+' 了');
+ toast('处理中…');
+ try{const{blob,name}=await convertBlob(await ensureBlob(x),mime,x.name,maxDim);
   await uploadCloud(blob,name);
-  toast('✅ 已转成 '+FMT_EXT[mime].toUpperCase()+' 存云端（原图保留）'+(x.type==='image/gif'?'，动图转成了静态图':''));
+  toast('✅ 已'+(mime?'转成 '+FMT_EXT[mime].toUpperCase():'')+(maxDim?' 改到最长边 '+maxDim:'')+' 存云端（原图保留）'+(x.type==='image/gif'?'，动图转成了静态图':''));
  }catch(e){toast('转格式失败：'+e.message)}}
 async function download(x){toast('下载中…');
- try{const{blob,name}=await convertBlob(await ensureBlob(x),$('fmt').value,x.name);
+ try{const{blob,name}=await convertBlob(await ensureBlob(x),$('fmt').value,x.name,+$('resize').value||0);
   x={...x,name};
   const file=new File([blob],x.name,{type:blob.type||'image/jpeg'});
   if(/iPhone|iPad|Android/i.test(navigator.userAgent)&&navigator.canShare&&navigator.canShare({files:[file]})){
@@ -333,33 +377,51 @@ async function del(x){
 
 // ---- 上传 ----
 async function compress(file){
- if(file.type==='image/gif'||file.type==='image/svg+xml'||file.size<400000)return{blob:file,name:file.name};
+ const maxDim=+$('resize').value||0;
+ if(file.type==='image/gif'||file.type==='image/svg+xml')return{blob:file,name:file.name};
+ if(!maxDim&&file.size<400000)return{blob:file,name:file.name};
  try{const img=await createImageBitmap(file);
-  const s=Math.min(1,1920/Math.max(img.width,img.height));
-  const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);
-  c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.86));
-  return{blob,name:file.name.replace(/\.[^.]+$/,'')+'.jpg'}}
+  const target=maxDim||1920;
+  const s=Math.min(1,target/Math.max(img.width,img.height));
+  if(s>=1&&file.size<400000){if(img.close)img.close();return{blob:file,name:file.name}}
+  const c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*s));c.height=Math.max(1,Math.round(img.height*s));
+  const ctx=c.getContext('2d');
+  const outType=file.type==='image/png'?'image/png':file.type==='image/webp'?'image/webp':'image/jpeg';
+  if(outType==='image/jpeg'){ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height)}
+  ctx.drawImage(img,0,0,c.width,c.height);
+  if(img.close)img.close();
+  const blob=await new Promise(r=>c.toBlob(r,outType,.86));
+  if(!blob)return{blob:file,name:file.name};
+  const ext=outType==='image/png'?'png':outType==='image/webp'?'webp':'jpg';
+  return{blob,name:file.name.replace(/\.[^.]+$/,'')+'.'+ext}}
  catch(e){return{blob:file,name:file.name}}}
-async function uploadCloud(blob,name,ts){
+async function uploadCloud(blob,name,ts,deferIndex=false){
  const id=(ts||Date.now())+'-'+Math.random().toString(36).slice(2,9);
  const path='data/'+id+'.bin';
- await ghPut(path,await encBytes(imgKey,await blob.arrayBuffer()),'wenpic upload '+id,null);
+ const [enc,thumb]=await Promise.all([encBytes(imgKey,await blob.arrayBuffer()),makeThumb(blob)]);
+ await ghPut(path,enc,'wenpic upload '+id,null);
  const meta={id,name,size:blob.size,type:blob.type||'image/jpeg',ts:ts||Date.now(),path};
+ if(thumb)meta.thumb=thumb; // 缩略图随加密索引走：同步一次请求就能显示，不用下原图
  items.unshift({...meta,blob,src:URL.createObjectURL(blob)});
- await saveIndex(); // 版本冲突时 saveIndex 内部合并另一台的新图再重试
- cachePut({id,blob});render();return id;
+ if(!deferIndex)await saveIndex(); // 版本冲突时 saveIndex 内部合并另一台的新图再重试
+ cachePut({id,blob});renderSoon();return id;
 }
 async function handle(files){
  files=files.filter(f=>f.type.startsWith('image/'));if(!files.length)return;
  uploading++;
- try{for(const f of files){const row=document.createElement('div');row.className='q';
-  row.innerHTML=`<img src="${URL.createObjectURL(f)}"><div style="flex:1">${esc(f.name)}<div class="bar"><i></i></div></div><span>处理中…</span>`;
-  $('queue').append(row);const bar=row.querySelector('i'),st=row.querySelector('span');
-  try{const{blob,name}=await compress(f);bar.style.width='40%';st.textContent='☁️ 加密上传中…';
-   await uploadCloud(blob,name);bar.style.width='100%';st.textContent='✅ 已同步云端';
-  }catch(e){st.textContent='❌ '+e.message}
-  setTimeout(()=>row.remove(),3500)}}finally{uploading--}}
+ try{let i=0,ok=0;
+  const worker=async()=>{while(i<files.length){const f=files[i++];
+   const row=document.createElement('div');row.className='q';
+   row.innerHTML=`<img src="${URL.createObjectURL(f)}"><div style="flex:1">${esc(f.name)}<div class="bar"><i></i></div></div><span>处理中…</span>`;
+   $('queue').append(row);const bar=row.querySelector('i'),st=row.querySelector('span');
+   try{const{blob,name}=await compress(f);bar.style.width='40%';st.textContent='☁️ 加密上传中…';
+    await uploadCloud(blob,name,null,true);bar.style.width='100%';st.textContent='✅ 已上传';ok++;
+   }catch(e){st.textContent='❌ '+e.message}
+   setTimeout(()=>row.remove(),3500)}};
+  await Promise.all([worker(),worker(),worker()]); // 3 张并行，不再逐张排队
+  if(ok)await saveIndex(); // 整批只写一次索引
+  render();
+ }finally{uploading--}}
 const drop=$('drop');drop.onclick=()=>$('file').click();
 $('file').onchange=e=>{handle([...e.target.files]);e.target.value=''};
 ['dragover','dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();
@@ -370,6 +432,9 @@ $('q').oninput=render;$('sort').onchange=render;
 try{$('fmt').value=localStorage.getItem('wenpic-fmt')||''}catch(e){}
 $('fmt').onchange=()=>{try{localStorage.setItem('wenpic-fmt',$('fmt').value)}catch(e){}
  toast($('fmt').value?'下载和「转格式」将转成 '+FMT_EXT[$('fmt').value].toUpperCase():'下载保持原格式')};
+try{$('resize').value=localStorage.getItem('wenpic-resize')||'0'}catch(e){}
+$('resize').onchange=()=>{try{localStorage.setItem('wenpic-resize',$('resize').value)}catch(e){}
+ toast(+$('resize').value?'上传、下载、转存将改到最长边 '+$('resize').value+'（原图不放大）':'保持原尺寸')};
 
 // ---- 登录 / 同步 ----
 async function refresh(silent=false){
@@ -378,11 +443,13 @@ async function refresh(silent=false){
  if(!silent)toast('同步中…');
  try{
   const remote=await loadIndex();
+  if(remote===null){lastSync=Date.now();render();hydrate();
+   if(!silent)toast('✅ 已是最新 '+items.length+' 张');return true}
   const remoteIds=new Set(remote.map(r=>r.id));
   const byId=new Map(remote.map(r=>[r.id,r]));
   // 本机刚传还没进云端索引的保留；云端已删（以前同步到过、现在没了）的跟着删
   for(const x of items)if(!remoteIds.has(x.id)&&!knownIds.has(x.id))byId.set(x.id,x);
-  for(const x of items)if(remoteIds.has(x.id))byId.set(x.id,{...byId.get(x.id),blob:x.blob,src:x.src});
+  for(const x of items)if(remoteIds.has(x.id))byId.set(x.id,{...byId.get(x.id),blob:x.blob,src:x.src,thumb:byId.get(x.id).thumb||x.thumb});
   items=[...byId.values()].filter(x=>!deletedIds.has(x.id));
   knownIds=remoteIds;lastSync=Date.now();
   render();hydrate();checkMigrate();
@@ -402,6 +469,7 @@ function maybeAutoSync(){
 addEventListener('focus',maybeAutoSync);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)maybeAutoSync()});
 async function checkMigrate(){
+ if(migrateChecked)return;migrateChecked=true; // 只查一次，不在每次同步时把本机旧图全读进内存
  const local=(await localAll()).filter(x=>x.blob&&!x.syncedId);
  const el=$('migrate');
  if(!local.length){el.hidden=true;return}
@@ -415,14 +483,13 @@ async function checkMigrate(){
 async function enterCloud(acct,tok,key,remember){
  account=acct;token=tok;imgKey=key;
  show('appView');render();
- let remembered=true;
- if(remember===true||remember==='keep')remembered=await rememberSession();
- else await clearSessionData(); // 没勾记住登录：清掉旧会话，不会下次自动登进来
+ // 同步和记住登录并行，不让写会话挡在同步前面
+ const rememberP=(remember===true||remember==='keep')?rememberSession():clearSessionData().then(()=>true);
  await refresh(); // refresh 内部兜错，同步失败也留在账号里
- if(!remembered)toast('⚠️ 这台浏览器不让记住登录（无痕模式？），关掉重开要重新登录；图片已在云端不会丢');
+ if(!(await rememberP))toast('⚠️ 这台浏览器不让记住登录（无痕模式？），关掉重开要重新登录；图片已在云端不会丢');
 }
 async function fetchVault(){
- try{const r=await fetch('vault.json?t='+Date.now());
+ try{const r=await fetch('vault.json'); // 允许浏览器缓存，登录少等一次网络
   if(!r.ok)return null;const v=await r.json();
   return(v&&v.version===2&&v.tokenEnc)?v:null}catch(e){return null}
 }
