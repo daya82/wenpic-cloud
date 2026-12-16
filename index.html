@@ -21,14 +21,14 @@ button{cursor:pointer}button:active{transform:scale(.98)}input[type=search]{flex
 .empty{text-align:center;color:#94a3b8;padding:50px 10px}
 @media(max-width:520px){.grid{grid-template-columns:repeat(2,1fr)}.card img{height:120px}}
 </style></head><body>
-<header><h1>Wen<span>Pic</span> 私有图片库</h1><div class="sub">🔒 私有 · 只存这台手机 · 不公开 · <span id="count">加载中</span></div></header>
+<header><h1>Wen<span>Pic</span> 私有图片库</h1><div class="sub">🔒 默认私有 · 点「传云端」才公开 · <span id="count">加载中</span></div></header>
 <main>
-<div class="drop" id="drop"><b>📷 点这里选图片</b><p>选完自动保存到这台手机，不上传、不公开<br>不用设置、不用 Token<br>也可拖拽 / 粘贴截图 · 自动压缩</p></div>
+<div class="drop" id="drop"><b>📷 点这里选图片</b><p>选完自动保存到这台手机，默认不上传、不公开<br>不用设置、不用 Token<br>也可拖拽 / 粘贴截图 · 自动压缩</p></div>
 <input type="file" id="file" accept="image/*" multiple hidden>
 <div id="queue"></div>
 <div class="row"><input type="search" id="q" placeholder="搜索文件名…"><select id="sort"><option value="new">最新在前</option><option value="old">最旧在前</option><option value="name">按名称</option></select><button id="refresh">刷新</button><button id="dlAll">⬇ 下载全部</button></div>
 <div class="grid" id="grid"></div><div class="empty" id="empty" hidden>还没有图片，点上面选一张。</div>
-<p class="warn">🔒 私有说明：图片只保存在这台手机的浏览器里，不上传任何服务器，别人看不到，也没有公开链接。刷新、关掉重开都还在；但换手机看不到，清浏览器数据会删掉。重要图片请点「下载」存进相册备份。</p>
+<p class="warn">🔒 私有说明：图片默认只保存在这台手机的浏览器里，不自动上传。只有你点某张图的「☁️ 传云端」，才会传到国内免费图床生成公开链接（拿到链接的人都能看，隐私图别传）。刷新、关掉重开都还在；清浏览器数据会删本机图，重要图片请点「下载」存进相册备份。</p>
 </main>
 <div id="toast"></div>
 <script>
@@ -48,7 +48,7 @@ const idbPut=x=>idb('readwrite',st=>st.put(x));
 const idbDel=id=>idb('readwrite',st=>st.delete(id));
 async function load(){
  let local=[];
- try{local=(await idbAll()).map(x=>({id:x.id,name:x.name,size:x.size,blob:x.blob,ts:x.ts,src:URL.createObjectURL(x.blob),local:true}))}catch(e){}
+ try{local=(await idbAll()).map(x=>({id:x.id,name:x.name,size:x.size,blob:x.blob,url:x.url||'',ts:x.ts,src:URL.createObjectURL(x.blob),local:true}))}catch(e){}
  items=local;render()}
 function render(){let a=items.filter(x=>x.name.toLowerCase().includes($('q').value.toLowerCase()));
  const s=$('sort').value;
@@ -56,12 +56,13 @@ function render(){let a=items.filter(x=>x.name.toLowerCase().includes($('q').val
  $('count').textContent=`共 ${items.length} 张`;
  $('empty').hidden=a.length>0;
  $('grid').innerHTML=a.map(x=>`<div class="card"><a href="${esc(x.src)}" target="_blank"><img loading="lazy" src="${esc(x.src)}"></a>
- <div class="meta"><b>${esc(x.name)}</b>${fmt(x.size)}<br><span class="badge">🔒 私有 · 本机</span></div>
+ <div class="meta"><b>${esc(x.name)}</b>${fmt(x.size)}<br><span class="badge">${x.url?'☁️ 已上云':'🔒 私有 · 本机'}</span></div>
  <div class="actions"><button class="dl" data-act="dl" data-id="${esc(x.id)}">⬇ 下载</button>
+ ${x.url?`<button data-act="copy" data-id="${esc(x.id)}">复制链接</button>`:`<button data-act="cloud" data-id="${esc(x.id)}">☁️ 传云端</button>`}
  <button data-act="del" data-id="${esc(x.id)}">删除</button></div></div>`).join('')}
 $('grid').onclick=e=>{const b=e.target.closest('button');if(!b)return;
  const x=items.find(i=>i.id===b.dataset.id);if(!x)return;
- ({dl:()=>download(x),del:()=>del(x)})[b.dataset.act]()};
+ ({dl:()=>download(x),copy:()=>copy(x.url),cloud:()=>cloudUp(x),del:()=>del(x)})[b.dataset.act]()};
 async function download(x){toast('下载中…');
  try{const blob=x.blob;
   const file=new File([blob],x.name,{type:blob.type||'image/jpeg'});
@@ -76,7 +77,40 @@ $('dlAll').onclick=async()=>{if(!items.length)return toast('还没有图片');
   await new Promise(r=>setTimeout(r,600))}toast('全部下载完成')};
 async function del(x){if(!confirm('删除这张图片？'))return;
  await idbDel(x.id);toast('已删除');load()}
-// 私有版：不上传任何服务器
+
+async function copy(s){try{await navigator.clipboard.writeText(s);toast('已复制链接')}catch{prompt('复制这个链接',s)}}
+// 手动传云端：国内图床优先，失败自动换备用（免账号免 Token）
+// 实测 2026-12-16：img.scdn.io 跨域头 *、返回国内 CDN 直链 img.cdn1.vip；
+// catbox 国内连不上、telegra.ph/upload 已失效、uapis.cn 跨域必须带 Key，故不用。
+async function postForm(url,fd,ms){const ctl=new AbortController();
+ const t=setTimeout(()=>ctl.abort(),ms);
+ try{const r=await fetch(url,{method:'POST',body:fd,signal:ctl.signal});
+  const text=await r.text();let j=null;try{j=JSON.parse(text)}catch{}
+  if(!r.ok)throw new Error((j&&(j.message||j.error))||text.slice(0,60)||('HTTP '+r.status));
+  return{j,text:text.trim()}}finally{clearTimeout(t)}}
+const HOSTS=[
+ {name:'国内图床',try:async x=>{const fd=new FormData();fd.append('image',x.blob,x.name);
+   const{j}=await postForm('https://img.scdn.io/api/v1.php',fd,60000);
+   return j&&(j.url||(j.data&&j.data.url))}},
+ {name:'备用图床',try:async x=>{const fd=new FormData();fd.append('file',x.blob,x.name);
+   const{j}=await postForm('https://sxcu.net/api/files/create',fd,45000);
+   return j&&j.url}},
+ {name:'备用云端',try:async x=>{const fd=new FormData();
+   fd.append('file',x.blob,'wenpic-'+Date.now()+'.jpg');
+   const{j}=await postForm('https://tmpfiles.org/api/v1/upload',fd,45000);
+   const u=j&&j.data&&j.data.url;
+   return u?u.replace('tmpfiles.org/','tmpfiles.org/dl/'):u}},
+];
+async function cloudUp(x){
+ if(!confirm('把这张传到云端？传完会生成公开链接，拿到链接的人都能看。'))return;
+ toast('传云端中…');
+ for(const h of HOSTS){
+  try{const url=await h.try(x);
+   if(!url||!/^https?:\/\//.test(url))continue;
+   x.url=url;await idbPut({id:x.id,name:x.name,size:x.size,blob:x.blob,url,ts:x.ts});
+   toast('☁️ 已上云（'+h.name+'），可复制链接');render();return;
+  }catch(e){/* 换下一家 */}}
+ toast('云端没传上（网络问题），图片仍私有存本机，可稍后重试')}
 
 async function compress(file){if(file.type==='image/gif'||file.type==='image/svg+xml'||file.size<400000)return{blob:file,name:file.name};
  try{const img=await createImageBitmap(file);const s=Math.min(1,1920/Math.max(img.width,img.height));
