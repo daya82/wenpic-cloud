@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>WenPic 私有图片库</title>
+<title>WenPic 图片云盘</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#0b1220;color:#e8eefc}
 header{position:sticky;top:0;z-index:5;background:rgba(11,18,32,.92);backdrop-filter:blur(10px);padding:14px 16px;border-bottom:1px solid #22304d}
@@ -7,8 +7,9 @@ h1{font-size:20px;margin:0}h1 span{color:#38bdf8}.sub{font-size:12px;color:#94a3
 main{max-width:1100px;margin:auto;padding:16px}
 .drop{border:2px dashed #33507e;border-radius:18px;padding:34px 16px;text-align:center;background:#0f1a2e;cursor:pointer}
 .drop.on{border-color:#38bdf8;background:#12314d}.drop b{font-size:20px}.drop p{color:#94a3b8;font-size:13px;margin:8px 0 0}
-.row{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}button,input,select{background:#16263f;color:#e8eefc;border:1px solid #2b4166;border-radius:10px;padding:10px 12px;font-size:14px}
-button{cursor:pointer}button:active{transform:scale(.98)}input[type=search]{flex:1;min-width:140px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}button,input,select,textarea{background:#16263f;color:#e8eefc;border:1px solid #2b4166;border-radius:10px;padding:10px 12px;font-size:14px}
+button{cursor:pointer}button:active{transform:scale(.98)}button.primary{background:#0284c7;border-color:#0284c7;font-weight:700;width:100%;padding:13px}
+input[type=search]{flex:1;min-width:140px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
 .card{background:#101c30;border:1px solid #22304d;border-radius:14px;overflow:hidden}.card img{width:100%;height:130px;object-fit:cover;display:block;background:#1e293b}
 .meta{padding:9px;font-size:12px;color:#aebdd6;word-break:break-all}.meta b{color:#e8eefc;display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -16,121 +17,332 @@ button{cursor:pointer}button:active{transform:scale(.98)}input[type=search]{flex
 .actions{display:flex;gap:6px;padding:0 9px 10px;flex-wrap:wrap}.actions button{flex:1 1 40%;padding:8px 2px;font-size:12px}.actions button.dl{background:#0284c7;border-color:#0284c7;font-weight:700}
 #queue{display:grid;gap:8px;margin:12px 0}.q{display:flex;gap:10px;align-items:center;background:#101c30;padding:8px;border-radius:12px;font-size:13px}.q img{width:52px;height:52px;object-fit:cover;border-radius:8px}
 .bar{height:6px;background:#22304d;border-radius:9px;overflow:hidden;flex:1}.bar i{display:block;height:100%;background:#38bdf8;width:0;transition:width .3s}
-.warn{color:#fbbf24;font-size:13px;line-height:1.6}
+.warn{color:#fbbf24;font-size:13px;line-height:1.6}.muted{color:#94a3b8;font-size:13px;line-height:1.6}
+.panel{max-width:420px;margin:6vh auto;background:#101c30;border:1px solid #22304d;border-radius:18px;padding:24px}
+.panel h2{margin:0 0 6px}.panel label{display:block;font-size:13px;color:#aebdd6;margin:14px 0 6px}.panel input[type=text],.panel input[type=password],.panel textarea{width:100%}
+.panel .primary{margin-top:18px}.linkbtn{background:none;border:none;color:#38bdf8;padding:6px 0;font-size:13px}
+.banner{background:#12314d;border:1px solid #2b4166;border-radius:12px;padding:12px;margin:12px 0;font-size:13px;line-height:1.6}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#e8eefc;color:#0b1220;padding:10px 16px;border-radius:99px;font-weight:700;display:none;z-index:9;max-width:92vw;text-align:center}
 .empty{text-align:center;color:#94a3b8;padding:50px 10px}
 @media(max-width:520px){.grid{grid-template-columns:repeat(2,1fr)}.card img{height:120px}}
 </style></head><body>
-<header><h1>Wen<span>Pic</span> 私有图片库</h1><div class="sub">🔒 默认私有 · 点「传云端」才公开 · <span id="count">加载中</span></div></header>
-<main>
-<div class="drop" id="drop"><b>📷 点这里选图片</b><p>选完自动保存到这台手机，默认不上传、不公开<br>不用设置、不用 Token<br>也可拖拽 / 粘贴截图 · 自动压缩</p></div>
-<input type="file" id="file" accept="image/*" multiple hidden>
-<div id="queue"></div>
-<div class="row"><input type="search" id="q" placeholder="搜索文件名…"><select id="sort"><option value="new">最新在前</option><option value="old">最旧在前</option><option value="name">按名称</option></select><button id="refresh">刷新</button><button id="dlAll">⬇ 下载全部</button></div>
-<div class="grid" id="grid"></div><div class="empty" id="empty" hidden>还没有图片，点上面选一张。</div>
-<p class="warn">🔒 私有说明：图片默认只保存在这台手机的浏览器里，不自动上传。只有你点某张图的「☁️ 传云端」，才会传到国内免费图床生成公开链接（拿到链接的人都能看，隐私图别传）。刷新、关掉重开都还在；清浏览器数据会删本机图，重要图片请点「下载」存进相册备份。</p>
+<header><h1>Wen<span>Pic</span> 图片云盘</h1><div class="sub" id="sub">账号登录 · 云端同步 · <span id="count">加载中</span></div></header>
+
+<main id="loginView" hidden>
+ <div class="panel">
+  <h2>🔐 账号登录</h2>
+  <div class="muted">登录后，手机、电脑、其他设备打开这个网址，用同一账号就能看到同一批图片。没账号密码的人打开只看到这个登录框。</div>
+  <div id="vaultNote" class="warn" hidden>云端账号还没开通：点下面「首次开通」设置账号密码。</div>
+  <label>账号</label><input type="text" id="acct" autocomplete="username" placeholder="你的账号">
+  <label>密码</label><input type="password" id="pwd" autocomplete="current-password" placeholder="你的密码">
+  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="remember" checked> 记住登录（只存这台设备）</label>
+  <button class="primary" id="loginBtn">登录并同步</button>
+  <div style="margin-top:10px;display:flex;justify-content:space-between">
+   <button class="linkbtn" id="toSetup">首次开通账号</button>
+   <button class="linkbtn" id="toLocal">本机模式（不同步）</button>
+  </div>
+ </div>
+</main>
+
+<main id="setupView" hidden>
+ <div class="panel">
+  <h2>首次开通云端账号</h2>
+  <div class="muted">只做一次。设置账号密码后，任何设备用它登录同步。密码忘了无法找回，请记牢；建议 10 位以上字母+数字。</div>
+  <label>账号</label><input type="text" id="sAcct" placeholder="例如 mason">
+  <label>密码（至少 8 位）</label><input type="password" id="sPwd" autocomplete="new-password">
+  <label>再输一次密码</label><input type="password" id="sPwd2" autocomplete="new-password">
+  <label>GitHub Token（只授权 wenpic-private 私有库）</label>
+  <textarea id="sToken" rows="3" placeholder="github_pat_…（只在这台设备加密，不明文上传）"></textarea>
+  <button class="primary" id="setupBtn">开通并登录</button>
+  <div id="vaultOut" hidden>
+   <p class="warn">还差一步：把下面这段加密代码发给 Muse 上线（里面是加密后的，别人拿到也打不开）。上线后任何设备都能用账号密码登录。</p>
+   <textarea id="vaultCode" rows="5" readonly></textarea>
+   <button class="primary" id="copyVault">复制加密代码</button>
+  </div>
+  <button class="linkbtn" id="setupBack">← 返回登录</button>
+ </div>
+</main>
+
+<main id="appView" hidden>
+ <div class="drop" id="drop"><b>📷 点这里选图片</b><p id="dropHint">选完自动加密上传云端，换设备登录同一账号即可看<br>也可拖拽 / 粘贴截图 · 自动压缩</p></div>
+ <input type="file" id="file" accept="image/*" multiple hidden>
+ <div id="migrate" class="banner" hidden></div>
+ <div id="queue"></div>
+ <div class="row"><input type="search" id="q" placeholder="搜索文件名…"><select id="sort"><option value="new">最新在前</option><option value="old">最旧在前</option><option value="name">按名称</option></select><button id="refresh">🔄 同步刷新</button><button id="shareAcct">🔗 分享账号</button><button id="dlAll">⬇ 下载全部</button><button id="logout">退出</button></div>
+ <div class="grid" id="grid"></div><div class="empty" id="empty" hidden>还没有图片，点上面选一张。</div>
+ <p class="warn" id="footNote">☁️ 同步说明：图片加密后存在你的私有云端库，登录同一账号的设备都能看。把网址+账号+密码给信任的人，对方就能看全部；只想分享单张，点那张图的「分享链接」生成公开链接（拿到链接的人都能看，隐私图别分享）。</p>
 </main>
 <div id="toast"></div>
 <script>
-const $=id=>document.getElementById(id);let items=[];
-function toast(s){$('toast').textContent=s;$('toast').style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').style.display='none',2800)}
-const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
+const OWNER='daya82',PRIV='wenpic-private',PUB='wenpic-cloud';
+const API='https://api.github.com';
+let mode='cloud',account='',token='',imgKey=null,items=[],indexSha=null,vault=null;
+function toast(s){$('toast').textContent=s;$('toast').style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').style.display='none',3000)}
+const esc=s=>String(s).replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function fmt(n){return n>1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB'}
-// IndexedDB 本机存储
-const dbp=new Promise((res,rej)=>{const r=indexedDB.open('wenpic',1);
- r.onupgradeneeded=()=>r.result.createObjectStore('imgs',{keyPath:'id'});
+const b64=buf=>{const u=new Uint8Array(buf);let s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(s)};
+const unb64=s=>Uint8Array.from(atob(s.replace(/\s/g,'')),c=>c.charCodeAt(0)).buffer;
+// ---------- 加密：密码 -> 主密钥 -> 保险柜钥匙 + 图片钥匙 ----------
+async function deriveKeys(password,saltB64,iter){
+ const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(password),'PBKDF2',false,['deriveBits']);
+ const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:unb64(saltB64),iterations:iter,hash:'SHA-256'},base,256);
+ const hk=await crypto.subtle.importKey('raw',bits,'HKDF',false,['deriveKey']);
+ const mk=info=>crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:new Uint8Array(0),info:new TextEncoder().encode(info)},hk,{name:'AES-GCM',length:256},true,['encrypt','decrypt']);
+ return{vaultKey:await mk('wenpic-vault'),imgKey:await mk('wenpic-images')};
+}
+async function encBytes(key,buf){const iv=crypto.getRandomValues(new Uint8Array(12));
+ const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,buf);
+ const out=new Uint8Array(12+ct.byteLength);out.set(iv);out.set(new Uint8Array(ct),12);return out.buffer}
+async function decBytes(key,buf){const u=new Uint8Array(buf);
+ return crypto.subtle.decrypt({name:'AES-GCM',iv:u.subarray(0,12)},key,u.subarray(12))}
+// ---------- GitHub 私有库 ----------
+async function gh(path,opts={},raw=false){
+ const r=await fetch(API+path,{...opts,headers:{Authorization:'Bearer '+token,Accept:raw?'application/vnd.github.raw+json':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',...(opts.headers||{})}});
+ if(r.status===404)return null;
+ if(!r.ok)throw new Error('云端请求失败 HTTP '+r.status);
+ return raw?r.arrayBuffer():r.json();
+}
+async function ghPut(path,buf,msg,sha){
+ const body={message:msg,content:b64(buf)};if(sha)body.sha=sha;
+ const j=await gh(`/repos/${OWNER}/${PRIV}/contents/${path}`,{method:'PUT',body:JSON.stringify(body)});
+ return j.content.sha;
+}
+async function ghSha(path){const j=await gh(`/repos/${OWNER}/${PRIV}/contents/${path}`);return j?j.sha:null}
+async function loadIndex(){
+ const buf=await gh(`/repos/${OWNER}/${PRIV}/contents/index.enc`,{},true);
+ indexSha=await ghSha('index.enc');
+ if(!buf)return[];
+ const plain=await decBytes(imgKey,buf);
+ return JSON.parse(new TextDecoder().decode(plain)).items||[];
+}
+async function saveIndex(){
+ const buf=await encBytes(imgKey,new TextEncoder().encode(JSON.stringify({items:items.map(({blob,src,...m})=>m)})));
+ try{indexSha=await ghPut('index.enc',buf,'wenpic index',indexSha)}
+ catch(e){indexSha=await ghSha('index.enc');indexSha=await ghPut('index.enc',buf,'wenpic index retry',indexSha)}
+}
+// ---------- 本机存储（旧图 + 缓存） ----------
+const dbp=new Promise((res,rej)=>{const r=indexedDB.open('wenpic',2);
+ r.onupgradeneeded=()=>{const db=r.result;if(!db.objectStoreNames.contains('imgs'))db.createObjectStore('imgs',{keyPath:'id'});if(!db.objectStoreNames.contains('cache'))db.createObjectStore('cache',{keyPath:'id'})};
  r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
-async function idb(mode,fn){const db=await dbp;return new Promise((res,rej)=>{
- const tx=db.transaction('imgs',mode),st=tx.objectStore('imgs'),rq=fn(st);
+async function idb(store,mode,fn){const db=await dbp;return new Promise((res,rej)=>{
+ const tx=db.transaction(store,mode),rq=fn(tx.objectStore(store));
  tx.oncomplete=()=>res(rq&&rq.result);tx.onerror=()=>rej(tx.error)})}
-const idbAll=()=>idb('readonly',st=>st.getAll());
-const idbPut=x=>idb('readwrite',st=>st.put(x));
-const idbDel=id=>idb('readwrite',st=>st.delete(id));
-async function load(){
- let local=[];
- try{local=(await idbAll()).map(x=>({id:x.id,name:x.name,size:x.size,blob:x.blob,url:x.url||'',ts:x.ts,src:URL.createObjectURL(x.blob),local:true}))}catch(e){}
- items=local;render()}
-function render(){let a=items.filter(x=>x.name.toLowerCase().includes($('q').value.toLowerCase()));
+const localAll=()=>idb('imgs','readonly',s=>s.getAll());
+const localPut=x=>idb('imgs','readwrite',s=>s.put(x));
+const localDel=id=>idb('imgs','readwrite',s=>s.delete(id));
+const cacheGet=id=>idb('cache','readonly',s=>s.get(id)).catch(()=>null);
+const cachePut=x=>idb('cache','readwrite',s=>s.put(x)).catch(()=>{});
+// ---------- 界面 ----------
+function show(v){['loginView','setupView','appView'].forEach(x=>$(x).hidden=x!==v)}
+function render(){
+ let a=items.filter(x=>x.name.toLowerCase().includes($('q').value.toLowerCase()));
  const s=$('sort').value;
- a.sort((x,y)=>s==='name'?x.name.localeCompare(y.name):s==='old'?(x.ts-y.ts)||x.name.localeCompare(y.name):(y.ts-x.ts)||y.name.localeCompare(x.name));
- $('count').textContent=`共 ${items.length} 张`;
+ a.sort((x,y)=>s==='name'?x.name.localeCompare(y.name):s==='old'?(x.ts-y.ts):(y.ts-x.ts));
+ $('count').textContent=(mode==='cloud'?account+' · ':'本机 · ')+`共 ${items.length} 张`;
  $('empty').hidden=a.length>0;
- $('grid').innerHTML=a.map(x=>`<div class="card"><a href="${esc(x.src)}" target="_blank"><img loading="lazy" src="${esc(x.src)}"></a>
- <div class="meta"><b>${esc(x.name)}</b>${fmt(x.size)}<br><span class="badge">${x.url?'☁️ 已上云':'🔒 私有 · 本机'}</span></div>
+ $('grid').innerHTML=a.map(x=>`<div class="card">${x.src?`<a href="${esc(x.src)}" target="_blank"><img loading="lazy" src="${esc(x.src)}"></a>`:'<div style="height:130px;display:grid;place-items:center;color:#94a3b8">同步中…</div>'}
+ <div class="meta"><b>${esc(x.name)}</b>${fmt(x.size)}<br><span class="badge">${mode==='cloud'?'☁️ 已同步':(x.url?'☁️ 已上云':'🔒 本机')}</span></div>
  <div class="actions"><button class="dl" data-act="dl" data-id="${esc(x.id)}">⬇ 下载</button>
- ${x.url?`<button data-act="copy" data-id="${esc(x.id)}">复制链接</button>`:`<button data-act="cloud" data-id="${esc(x.id)}">☁️ 传云端</button>`}
- <button data-act="del" data-id="${esc(x.id)}">删除</button></div></div>`).join('')}
+ ${x.url?`<button data-act="copy" data-id="${esc(x.id)}">复制链接</button>`:`<button data-act="share" data-id="${esc(x.id)}">🔗 分享链接</button>`}
+ <button data-act="del" data-id="${esc(x.id)}">删除</button></div></div>`).join('');
+}
 $('grid').onclick=e=>{const b=e.target.closest('button');if(!b)return;
  const x=items.find(i=>i.id===b.dataset.id);if(!x)return;
- ({dl:()=>download(x),copy:()=>copy(x.url),cloud:()=>cloudUp(x),del:()=>del(x)})[b.dataset.act]()};
+ ({dl:()=>download(x),copy:()=>copy(x.url),share:()=>shareOne(x),del:()=>del(x)})[b.dataset.act]()};
+async function ensureBlob(x){
+ if(x.blob)return x.blob;
+ const c=await cacheGet(x.id);if(c&&c.blob){x.blob=c.blob;x.src=URL.createObjectURL(c.blob);return x.blob}
+ const buf=await gh(`/repos/${OWNER}/${PRIV}/contents/${x.path}`,{},true);
+ if(!buf)throw new Error('云端文件不存在');
+ const plain=await decBytes(imgKey,buf);
+ x.blob=new Blob([plain],{type:x.type||'image/jpeg'});x.src=URL.createObjectURL(x.blob);
+ cachePut({id:x.id,blob:x.blob});return x.blob;
+}
+async function hydrate(){ // 后台逐张拉图，缓存过的秒开
+ let i=0;const worker=async()=>{while(i<items.length){const x=items[i++];
+  try{await ensureBlob(x);render()}catch(e){}}};
+ await Promise.all([worker(),worker(),worker()]);
+}
 async function download(x){toast('下载中…');
- try{const blob=x.blob;
+ try{const blob=await ensureBlob(x);
   const file=new File([blob],x.name,{type:blob.type||'image/jpeg'});
   if(/iPhone|iPad|Android/i.test(navigator.userAgent)&&navigator.canShare&&navigator.canShare({files:[file]})){
    await navigator.share({files:[file],title:x.name});toast('选「存储图像」即可保存');return}
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=x.name;
-  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast('已开始下载');
- }catch(e){if(e.name==='AbortError')return;toast('下载失败，改为打开原图，长按保存');window.open(x.src,'_blank')}}
+  document.body.append(a);a.click();a.remove();toast('已开始下载');
+ }catch(e){if(e.name==='AbortError')return;toast('下载失败：'+e.message)}}
 $('dlAll').onclick=async()=>{if(!items.length)return toast('还没有图片');
  if(!confirm(`下载全部 ${items.length} 张？会逐张保存。`))return;
  for(let i=0;i<items.length;i++){toast(`下载 ${i+1}/${items.length}…`);await download(items[i]);
   await new Promise(r=>setTimeout(r,600))}toast('全部下载完成')};
-async function del(x){if(!confirm('删除这张图片？'))return;
- await idbDel(x.id);toast('已删除');load()}
-
-async function copy(s){try{await navigator.clipboard.writeText(s);toast('已复制链接')}catch{prompt('复制这个链接',s)}}
-// 手动传云端：国内图床优先，失败自动换备用（免账号免 Token）
-// 实测 2026-12-16：img.scdn.io 跨域头 *、返回国内 CDN 直链 img.cdn1.vip；
-// catbox 国内连不上、telegra.ph/upload 已失效、uapis.cn 跨域必须带 Key，故不用。
-async function postForm(url,fd,ms){const ctl=new AbortController();
- const t=setTimeout(()=>ctl.abort(),ms);
+async function copy(s){try{await navigator.clipboard.writeText(s);toast('已复制')}catch{prompt('复制这个链接',s)}}
+$('shareAcct').onclick=()=>copy(location.origin+location.pathname+'\n账号：'+account+'\n（密码请另外告诉对方，登录后可看全部图片）');
+// 单张公开分享：国内图床，失败换备用（免账号）
+async function postForm(url,fd,ms){const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),ms);
  try{const r=await fetch(url,{method:'POST',body:fd,signal:ctl.signal});
   const text=await r.text();let j=null;try{j=JSON.parse(text)}catch{}
-  if(!r.ok)throw new Error((j&&(j.message||j.error))||text.slice(0,60)||('HTTP '+r.status));
-  return{j,text:text.trim()}}finally{clearTimeout(t)}}
+  if(!r.ok)throw new Error('HTTP '+r.status);return{j}}finally{clearTimeout(t)}}
 const HOSTS=[
- {name:'国内图床',try:async x=>{const fd=new FormData();fd.append('image',x.blob,x.name);
-   const{j}=await postForm('https://img.scdn.io/api/v1.php',fd,60000);
-   return j&&(j.url||(j.data&&j.data.url))}},
- {name:'备用图床',try:async x=>{const fd=new FormData();fd.append('file',x.blob,x.name);
-   const{j}=await postForm('https://sxcu.net/api/files/create',fd,45000);
-   return j&&j.url}},
- {name:'备用云端',try:async x=>{const fd=new FormData();
-   fd.append('file',x.blob,'wenpic-'+Date.now()+'.jpg');
-   const{j}=await postForm('https://tmpfiles.org/api/v1/upload',fd,45000);
-   const u=j&&j.data&&j.data.url;
-   return u?u.replace('tmpfiles.org/','tmpfiles.org/dl/'):u}},
+ async x=>{const fd=new FormData();fd.append('image',x.blob,x.name);
+  const{j}=await postForm('https://img.scdn.io/api/v1.php',fd,60000);return j&&(j.url||(j.data&&j.data.url))},
+ async x=>{const fd=new FormData();fd.append('file',x.blob,x.name);
+  const{j}=await postForm('https://sxcu.net/api/files/create',fd,45000);return j&&j.url},
 ];
-async function cloudUp(x){
- if(!confirm('把这张传到云端？传完会生成公开链接，拿到链接的人都能看。'))return;
- toast('传云端中…');
- for(const h of HOSTS){
-  try{const url=await h.try(x);
-   if(!url||!/^https?:\/\//.test(url))continue;
-   x.url=url;await idbPut({id:x.id,name:x.name,size:x.size,blob:x.blob,url,ts:x.ts});
-   toast('☁️ 已上云（'+h.name+'），可复制链接');render();return;
-  }catch(e){/* 换下一家 */}}
- toast('云端没传上（网络问题），图片仍私有存本机，可稍后重试')}
-
+async function shareOne(x){
+ if(!confirm('生成这张图的公开分享链接？拿到链接的人都能看。'))return;
+ toast('生成链接中…');
+ try{await ensureBlob(x);
+  for(const h of HOSTS){try{const url=await h(x);
+   if(url&&/^https?:\/\//.test(url)){x.url=url;
+    if(mode==='cloud')await saveIndex();else await localPut({id:x.id,name:x.name,size:x.size,blob:x.blob,url,ts:x.ts});
+    render();await copy(url);toast('🔗 链接已复制，可发给任何人');return}}catch(e){}}
+  toast('链接生成失败（网络问题），稍后重试');
+ }catch(e){toast('失败：'+e.message)}}
+async function del(x){
+ if(!confirm(mode==='cloud'?'删除这张？所有设备同步删除。':'删除这张？'))return;
+ try{
+  if(mode==='cloud'){items=items.filter(i=>i.id!==x.id);await saveIndex();
+   const sha=await ghSha(x.path);
+   if(sha)await gh(`/repos/${OWNER}/${PRIV}/contents/${x.path}`,{method:'DELETE',body:JSON.stringify({message:'wenpic delete',sha})});
+  }else{await localDel(x.id);items=items.filter(i=>i.id!==x.id)}
+  render();toast('已删除');
+ }catch(e){toast('删除失败：'+e.message);refresh()}}
+// ---------- 上传 ----------
 async function compress(file){if(file.type==='image/gif'||file.type==='image/svg+xml'||file.size<400000)return{blob:file,name:file.name};
  try{const img=await createImageBitmap(file);const s=Math.min(1,1920/Math.max(img.width,img.height));
   const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);
   c.getContext('2d').drawImage(img,0,0,c.width,c.height);
   const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.86));
   return{blob,name:file.name.replace(/\.[^.]+$/,'')+'.jpg'}}catch{return{blob:file,name:file.name}}}
+async function uploadCloud(blob,name,ts){
+ const id=(ts||Date.now())+'-'+Math.random().toString(36).slice(2,9);
+ const path='data/'+id+'.bin';
+ const cipher=await encBytes(imgKey,await blob.arrayBuffer());
+ await ghPut(path,cipher,'wenpic upload '+id,null);
+ const meta={id,name,size:blob.size,type:blob.type||'image/jpeg',ts:ts||Date.now(),path};
+ items.unshift({...meta,blob,src:URL.createObjectURL(blob)});
+ try{await saveIndex()}catch(e){ // 索引冲突：重拉合并再存
+  const remote=await loadIndex();const ids=new Set(remote.map(r=>r.id));
+  items=[...items.filter(x=>!ids.has(x.id)),...remote.map(r=>items.find(x=>x.id===r.id)||r)];
+  await saveIndex()}
+ cachePut({id,blob});render();return id;
+}
 async function handle(files){files=files.filter(f=>f.type.startsWith('image/'));if(!files.length)return;
  for(const f of files){const row=document.createElement('div');row.className='q';
-  row.innerHTML=`<img src="${URL.createObjectURL(f)}"><div style="flex:1">${esc(f.name)}<div class="bar"><i></i></div></div><span>保存中…</span>`;
+  row.innerHTML=`<img src="${URL.createObjectURL(f)}"><div style="flex:1">${esc(f.name)}<div class="bar"><i></i></div></div><span>处理中…</span>`;
   $('queue').append(row);const bar=row.querySelector('i'),st=row.querySelector('span');
-  try{const{blob,name}=await compress(f);bar.style.width='60%';
-   const x={id:Date.now()+'-'+Math.random().toString(36).slice(2,8),name,size:blob.size,blob,ts:Date.now()};
-   await idbPut(x);bar.style.width='100%';st.textContent='✅ 已私有保存';
+  try{const{blob,name}=await compress(f);bar.style.width='40%';
+   if(mode==='cloud'){st.textContent='☁️ 同步上传中…';await uploadCloud(blob,name)}
+   else{const x={id:Date.now()+'-'+Math.random().toString(36).slice(2,8),name,size:blob.size,blob,ts:Date.now()};
+    await localPut(x);items.unshift({...x,src:URL.createObjectURL(blob)});render()}
+   bar.style.width='100%';st.textContent=mode==='cloud'?'✅ 已同步云端':'✅ 已存本机';
   }catch(e){st.textContent='❌ '+e.message}
-  setTimeout(()=>row.remove(),3500);await load()}}
+  setTimeout(()=>row.remove(),3500)}}
 const drop=$('drop');drop.onclick=()=>$('file').click();
 $('file').onchange=e=>{handle([...e.target.files]);e.target.value=''};
 ['dragover','dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.toggle('on',ev==='dragover');if(ev==='drop')handle([...e.dataTransfer.files])}));
 addEventListener('paste',e=>{const f=[...e.clipboardData.files].filter(x=>x.type.startsWith('image/'));if(f.length)handle(f)});
-$('refresh').onclick=load;$('q').oninput=render;$('sort').onchange=render;
-load();
+$('q').oninput=render;$('sort').onchange=render;
+// ---------- 登录 / 同步 ----------
+async function refresh(){
+ if(mode==='local'){const local=await localAll();
+  items=local.map(x=>({...x,src:URL.createObjectURL(x.blob)}));render();return}
+ toast('同步中…');
+ items=await loadIndex();render();hydrate();checkMigrate();toast('✅ 已同步 '+items.length+' 张');
+}
+$('refresh').onclick=()=>refresh().catch(e=>toast('同步失败：'+e.message));
+async function checkMigrate(){
+ const local=(await localAll()).filter(x=>!x.syncedId);
+ const el=$('migrate');
+ if(!local.length){el.hidden=true;return}
+ el.hidden=false;
+ el.innerHTML=`📱 这台设备本机还有 ${local.length} 张旧图没上云。 <button id="migBtn">上传到云端同步</button>`;
+ $('migBtn').onclick=async()=>{el.textContent='迁移上传中…';
+  for(const x of local){try{const cid=await uploadCloud(x.blob,x.name,x.ts);
+   await localPut({...x,syncedId:cid})}catch(e){}}
+  el.hidden=true;toast('✅ 本机旧图已同步云端')};
+}
+async function enterCloud(acct,tok,key,remember){
+ account=acct;token=tok;imgKey=key;mode='cloud';
+ if(remember){const raw=await crypto.subtle.exportKey('raw',key);
+  localStorage.setItem('wenpic-login',JSON.stringify({account,token,key:b64(raw)}))}
+ show('appView');$('sub').firstChild.textContent='☁️ 云端同步 · ';
+ await refresh();
+}
+async function fetchVault(){
+ try{const r=await fetch('vault.json?t='+Date.now());
+  if(!r.ok)return null;return await r.json()}catch{return null}
+}
+$('loginBtn').onclick=async()=>{
+ const acct=$('acct').value.trim(),pwd=$('pwd').value;
+ if(!acct||!pwd)return toast('请输入账号密码');
+ $('loginBtn').textContent='解锁同步中…';
+ try{
+  vault=vault||await fetchVault();
+  if(!vault){$('vaultNote').hidden=false;throw new Error('云端账号还没开通，先点「首次开通」')}
+  if(acct.toLowerCase()!==String(vault.account).toLowerCase())throw new Error('账号不对');
+  const keys=await deriveKeys(pwd,vault.salt,vault.iter);
+  let plain;try{plain=await decBytes(keys.vaultKey,unb64(vault.data))}
+  catch{throw new Error('密码不对')}
+  const data=JSON.parse(new TextDecoder().decode(plain));
+  if(data.check!=='wenpic-ok')throw new Error('密码不对');
+  await enterCloud(vault.account,data.token,keys.imgKey,$('remember').checked);
+ }catch(e){toast(e.message)}finally{$('loginBtn').textContent='登录并同步'}
+};
+$('pwd').addEventListener('keydown',e=>{if(e.key==='Enter')$('loginBtn').click()});
+$('logout').onclick=()=>{localStorage.removeItem('wenpic-login');token='';imgKey=null;items=[];show('loginView');toast('已退出')};
+$('toLocal').onclick=async()=>{mode='local';show('appView');
+ $('dropHint').innerHTML='选完保存在这台设备，不同步<br>也可拖拽 / 粘贴截图 · 自动压缩';
+ $('footNote').textContent='🔒 本机模式：图片只在这台设备，换设备看不到。登录云端账号可同步共享。';
+ await refresh()};
+$('toSetup').onclick=()=>show('setupView');
+$('setupBack').onclick=()=>show('loginView');
+// ---------- 首次开通 ----------
+$('setupBtn').onclick=async()=>{
+ const acct=$('sAcct').value.trim(),p1=$('sPwd').value,p2=$('sPwd2').value,tok=$('sToken').value.trim();
+ if(!acct)return toast('请填账号');
+ if(p1.length<8)return toast('密码至少 8 位');
+ if(p1!==p2)return toast('两次密码不一样');
+ if(!tok)return toast('请粘贴 GitHub Token');
+ $('setupBtn').textContent='验证并开通中…';
+ try{
+  token=tok;
+  const repo=await gh(`/repos/${OWNER}/${PRIV}`);
+  if(!repo)throw new Error('Token 无效或没授权私有库');
+  const salt=b64(crypto.getRandomValues(new Uint8Array(16)).buffer),iter=600000;
+  const keys=await deriveKeys(p1,salt,iter);
+  const data=await encBytes(keys.vaultKey,new TextEncoder().encode(JSON.stringify({token:tok,check:'wenpic-ok'})));
+  vault={version:1,account:acct,salt,iter,data:b64(data)};
+  // 若 Token 也授权了公开库，直接自动上线；否则给出加密代码发给 Muse
+  let auto=false;
+  try{const sha=await ghShaPub('vault.json');
+   const body={message:'wenpic vault',content:b64(new TextEncoder().encode(JSON.stringify(vault)))};
+   if(sha)body.sha=sha;
+   const r=await fetch(`${API}/repos/${OWNER}/${PUB}/contents/vault.json`,{method:'PUT',
+    headers:{Authorization:'Bearer '+tok,Accept:'application/vnd.github+json'},body:JSON.stringify(body)});
+   auto=r.ok}catch(e){}
+  if(auto)toast('✅ 已开通上线，以后任何设备用账号密码登录');
+  else{$('vaultOut').hidden=false;$('vaultCode').value=JSON.stringify(vault);
+   toast('账号已生成，还差把加密代码发给 Muse 上线')}
+  await enterCloud(acct,tok,keys.imgKey,true);
+ }catch(e){toast(e.message)}finally{$('setupBtn').textContent='开通并登录'}
+};
+async function ghShaPub(path){
+ const r=await fetch(`${API}/repos/${OWNER}/${PUB}/contents/${path}`,
+  {headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json'}});
+ if(!r.ok)return null;const j=await r.json();return j.sha;
+}
+$('copyVault').onclick=()=>copy($('vaultCode').value);
+// ---------- 启动：记住登录则直接同步 ----------
+(async()=>{
+ const saved=localStorage.getItem('wenpic-login');
+ if(saved){try{const s=JSON.parse(saved);
+   const key=await crypto.subtle.importKey('raw',unb64(s.key),{name:'AES-GCM'},true,['encrypt','decrypt']);
+   await enterCloud(s.account,s.token,key,false);return;
+  }catch(e){localStorage.removeItem('wenpic-login')}}
+ vault=await fetchVault();
+ if(!vault)$('vaultNote').hidden=false;
+ show('loginView');$('count').textContent='请登录';
+})();
 </script></body></html>

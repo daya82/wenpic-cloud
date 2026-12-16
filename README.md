@@ -1,3 +1,12 @@
 # WenPic 图片云盘
-免费自建图片云盘：GitHub Pages 前端 + GitHub 仓库持久存储 + jsDelivr CDN 直链。
-图片公开，勿传隐私图。上传需本人 GitHub fine-grained token（仅本仓库 Contents 读写），只存浏览器本地。
+
+免费自建图片云盘：账号登录 + 云端同步 + 共享。
+
+- 网址：https://daya82.github.io/wenpic-cloud/
+- 前端：GitHub Pages（本公开仓库，只有页面外壳和加密后的保险柜 `vault.json`）
+- 图片存储：私有仓库 `daya82/wenpic-private`，图片和索引都经 AES-GCM-256 加密后存放
+- 账号：账号+密码经 PBKDF2（60 万轮）派生密钥，解锁保险柜里的 GitHub Token（仅授权私有库）
+- 同步：任何设备打开网址，登录同一账号即可看到同一批图片；上传/删除多设备同步
+- 共享：把网址+账号+密码给信任的人可看全部；单张图可生成公开分享链接
+- 本机旧图：首次登录后可一键迁移上传到云端
+- 边界：密码忘了无法找回；免费空间建议控制在 1GB 内（压缩图约 2000–5000 张）；Token 到期需重新开通
