@@ -77,7 +77,7 @@ const $=id=>document.getElementById(id);
 const OWNER='daya82',PRIV='wenpic-private',API='https://api.github.com';
 let account='',token='',imgKey=null,items=[],indexSha=null,vault=null;
 let knownIds=new Set(),deletedIds=new Set(),refreshing=false,lastSync=0,uploading=0;
-function toast(s){const t=$('toast');t.textContent=s;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',3200)}
+function toast(s,ms=3200){const t=$('toast');t.textContent=s;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',ms)}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>n>1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
 const b64=buf=>{const u=new Uint8Array(buf);let s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(s)};
@@ -96,7 +96,8 @@ async function encBytes(key,buf){const iv=crypto.getRandomValues(new Uint8Array(
  const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,buf);
  const out=new Uint8Array(12+ct.byteLength);out.set(iv);out.set(new Uint8Array(ct),12);return out.buffer}
 async function decBytes(key,buf){const u=new Uint8Array(buf);
- return crypto.subtle.decrypt({name:'AES-GCM',iv:u.subarray(0,12)},key,u.subarray(12))}
+ // 复制成独立数组：部分旧浏览器 WebCrypto 会忽略 subarray 的 byteOffset，导致解密数据错位
+ return crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(u.subarray(0,12))},key,new Uint8Array(u.subarray(12)))}
 // ---- ECDH：开通时生成钥匙对，私钥用密码加密；后台把云端钥匙加密给公钥 ----
 async function tokenKeyFromShared(privKey,pubJwk){
  const pub=await crypto.subtle.importKey('jwk',pubJwk,{name:'ECDH',namedCurve:'P-256'},false,[]);
@@ -124,16 +125,36 @@ async function ghPut(path,buf,msg,sha){
  return j.content.sha;
 }
 async function ghSha(path){const j=await gh(`/repos/${OWNER}/${PRIV}/contents/${path}`);return j?j.sha:null}
+async function parseIndexBuf(buf){
+ // 兼容多格式：现行二进制密文 / base64 文本密文 / 明文 JSON，任一解出合法索引即返回
+ const tries=[buf];
+ try{const t=dec8(buf).trim();
+  if(t.startsWith('{')){const o=JSON.parse(t);if(o&&Array.isArray(o.items))return o.items}
+  if(/^[A-Za-z0-9+/=\s]+$/.test(t)&&t.length>40)tries.push(unb64(t));
+ }catch(e){}
+ for(const b of tries){
+  try{const o=JSON.parse(dec8(await decBytes(imgKey,b)));
+   if(o&&Array.isArray(o.items))return o.items}catch(e){}
+ }
+ const err=new Error('云端索引在这台设备解不开（图片没丢、账号没退出）。请点右上「退出」，用账号密码重新登录再同步；两台都刷新到最新版。');
+ err.code='index';throw err;
+}
 async function loadIndex(){
  // 一次请求同时拿内容和 sha，避免多设备同时同步时 sha 与内容对不上、覆盖对方
  const j=await gh(`/repos/${OWNER}/${PRIV}/contents/index.enc`);
  if(!j){indexSha=null;return[]}
  indexSha=j.sha;
- let buf;
- if(j.content)buf=unb64(j.content);
- else buf=await gh(`/repos/${OWNER}/${PRIV}/contents/index.enc`,{},true); // 索引过大时 API 不带内容
+ if(j.content){
+  try{return await parseIndexBuf(unb64(j.content))}
+  catch(e){if(e.code!=='index')throw e;
+   // 内容字段解析失败时再走 raw 通道核对一次，避免 API 内容编码异常误报
+   const raw=await gh(`/repos/${OWNER}/${PRIV}/contents/index.enc`,{},true);
+   if(raw)return parseIndexBuf(raw);
+   throw e}
+ }
+ const buf=await gh(`/repos/${OWNER}/${PRIV}/contents/index.enc`,{},true); // 索引过大时 API 不带内容
  if(!buf)return[];
- return JSON.parse(dec8(await decBytes(imgKey,buf))).items||[];
+ return parseIndexBuf(buf);
 }
 async function saveIndex(){
  const write=async()=>{
@@ -369,7 +390,7 @@ async function refresh(silent=false){
   return true;
  }catch(e){ // 同步失败绝不退出账号：留在图库里，点同步重试即可
   lastSync=Date.now();render();
-  toast('同步失败（账号没退出）：'+e.message+'，点 🔄 重试');
+  toast(e.code==='index'?e.message:'同步失败（账号没退出）：'+e.message+'，点 🔄 重试',e.code==='index'?9000:3200);
   return false;
  }finally{refreshing=false}
 }
