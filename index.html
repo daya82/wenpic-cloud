@@ -68,7 +68,7 @@ input[type=search]{flex:1;min-width:140px}
 <select id="sort"><option value="new">最新在前</option><option value="old">最旧在前</option><option value="name">按名称</option></select>
 <select id="fmt" title="下载或转存时转换格式"><option value="">原格式</option><option value="image/jpeg">转 JPG</option><option value="image/png">转 PNG</option><option value="image/webp">转 WebP</option></select>
 <select id="resize" title="改图片大小：上传、下载、转存时按最长边缩放"><option value="0">原尺寸</option><option value="1920">最长边 1920</option><option value="1280">最长边 1280</option><option value="800">最长边 800</option><option value="480">最长边 480</option></select>
-<select id="kb" title="改图片文件大小：尺寸不变，压缩到目标 KB"><option value="0">文件大小不限</option><option value="50">压到≤50KB</option><option value="100">压到≤100KB</option><option value="200">压到≤200KB</option><option value="500">压到≤500KB</option><option value="1000">压到≤1MB</option></select>
+<label style="display:flex;gap:6px;align-items:center;background:#16263f;border:1px solid #2b4166;border-radius:10px;padding:8px 10px;font-size:13px" title="改图片文件大小：尺寸不变，压缩到目标 KB"><input type="checkbox" id="kbOn"> 压文件大小 <input type="range" id="kb" min="50" max="500" step="10" value="200" style="width:110px;padding:0"> <b id="kbVal">200KB</b></label>
 <button id="refresh">🔄 同步</button><button id="dlAll">⬇ 下载全部</button></div>
 <div class="grid" id="grid"></div><div class="empty" id="empty" hidden>还没有文件，点上面选图片、视频或电子书。</div>
 <p class="warn">☁️ 图片先在你的设备上用密码加密，再存进私有云端库；云端只有密文，没有账号密码谁都看不到。账号密码不要给别人——给了对方就能看全部图片。</p>
@@ -394,7 +394,7 @@ async function convertBlob(blob,mime,name,maxDim=0,targetKB=0){
 }
 async function convertAndSave(x){
  if(kind(x)!=='image')return toast('只有图片能转格式/改大小，视频和电子书直接下载');
- const mime=$('fmt').value,maxDim=+$('resize').value||0,targetKB=+$('kb').value||0;
+ const mime=$('fmt').value,maxDim=+$('resize').value||0,targetKB=($('kbOn').checked?+$('kb').value:0);
  if(!mime&&!maxDim&&!targetKB)return toast('先在上面选转格式、改尺寸或压文件大小（KB），再点转格式');
  if(mime&&(x.type||'')===mime&&!maxDim&&!targetKB)return toast('这张已经是 '+FMT_EXT[mime].toUpperCase()+' 了');
  toast('处理中…');
@@ -404,7 +404,7 @@ async function convertAndSave(x){
  }catch(e){toast('转格式失败：'+e.message)}}
 async function download(x){toast('下载中…');
  try{const raw=await ensureBlob(x);
-  const{blob,name}=kind(x)==='image'?await convertBlob(raw,$('fmt').value,x.name,+$('resize').value||0,+$('kb').value||0):{blob:raw,name:x.name};
+  const{blob,name}=kind(x)==='image'?await convertBlob(raw,$('fmt').value,x.name,+$('resize').value||0,($('kbOn').checked?+$('kb').value:0)):{blob:raw,name:x.name};
   x={...x,name};
   const file=new File([blob],x.name,{type:blob.type||'image/jpeg'});
   if(/iPhone|iPad|Android/i.test(navigator.userAgent)&&navigator.canShare&&navigator.canShare({files:[file]})){
@@ -426,7 +426,7 @@ async function del(x){
 
 // ---- 上传 ----
 async function compress(file){
- const maxDim=+$('resize').value||0,targetKB=+$('kb').value||0;
+ const maxDim=+$('resize').value||0,targetKB=($('kbOn').checked?+$('kb').value:0);
  if(file.type==='image/gif'||file.type==='image/svg+xml')return{blob:file,name:file.name};
  if(targetKB&&file.size<=targetKB*1024&&!maxDim)return{blob:file,name:file.name};
  if(!maxDim&&!targetKB&&file.size<400000)return{blob:file,name:file.name};
@@ -490,9 +490,12 @@ try{$('fmt').value=localStorage.getItem('wenpic-fmt')||''}catch(e){}
 $('fmt').onchange=()=>{try{localStorage.setItem('wenpic-fmt',$('fmt').value)}catch(e){}
  toast($('fmt').value?'下载和「转格式」将转成 '+FMT_EXT[$('fmt').value].toUpperCase():'下载保持原格式')};
 try{$('resize').value=localStorage.getItem('wenpic-resize')||'0'}catch(e){}
-try{$('kb').value=localStorage.getItem('wenpic-kb')||'0'}catch(e){}
-$('kb').onchange=()=>{try{localStorage.setItem('wenpic-kb',$('kb').value)}catch(e){}
- toast(+$('kb').value?'上传、下载、转存将压到≤'+$('kb').value+'KB，图片尺寸不变':'文件大小不限')};
+try{const kv=+localStorage.getItem('wenpic-kb')||0;if(kv>=50&&kv<=500){$('kb').value=kv;$('kbOn').checked=true}$('kbVal').textContent=$('kb').value+'KB'}catch(e){}
+const kbChanged=()=>{try{localStorage.setItem('wenpic-kb',$('kbOn').checked?$('kb').value:'0')}catch(e){}
+ $('kbVal').textContent=$('kb').value+'KB';
+ toast($('kbOn').checked?'上传、下载、转存将压到≤'+$('kb').value+'KB，图片尺寸不变':'文件大小不限')};
+$('kb').oninput=()=>{$('kbVal').textContent=$('kb').value+'KB';$('kbOn').checked=true};
+$('kb').onchange=kbChanged;$('kbOn').onchange=kbChanged;
 $('resize').onchange=()=>{try{localStorage.setItem('wenpic-resize',$('resize').value)}catch(e){}
  toast(+$('resize').value?'上传、下载、转存将改到最长边 '+$('resize').value+'（原图不放大）':'保持原尺寸')};
 
