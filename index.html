@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://api.github.com" crossorigin>
-<title>WenPic 私人图片云盘</title>
+<title>WenPic 私人云盘</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#0b1220;color:#e8eefc}
 header{position:sticky;top:0;z-index:5;background:rgba(11,18,32,.94);padding:14px 16px;border-bottom:1px solid #22304d;display:flex;justify-content:space-between;align-items:center;gap:10px}
@@ -29,7 +29,7 @@ input[type=search]{flex:1;min-width:140px}
 .empty{text-align:center;color:#94a3b8;padding:50px 10px}
 @media(max-width:520px){.grid{grid-template-columns:repeat(2,1fr)}.card img{height:120px}}
 </style></head><body>
-<header><div><h1>Wen<span>Pic</span> 私人图片云盘</h1><div class="sub" id="sub">🔐 账号登录 · 云端私有 · <span id="count">加载中</span></div></div>
+<header><div><h1>Wen<span>Pic</span> 私人云盘</h1><div class="sub" id="sub">🔐 账号登录 · 云端私有 · <span id="count">加载中</span></div></div>
 <button id="logout" hidden>退出</button></header>
 
 <main id="loginView" hidden><div class="panel">
@@ -60,8 +60,8 @@ input[type=search]{flex:1;min-width:140px}
 </div></main>
 
 <main id="appView" hidden>
-<div class="drop" id="drop"><b>📷 点这里选图片</b><p>选完自动加密上传云端，换设备登录同一账号就能看<br>也可拖拽 / 粘贴截图 · 自动压缩</p></div>
-<input type="file" id="file" accept="image/*" multiple hidden>
+<div class="drop" id="drop"><b>📷 点这里选图片 / 视频 / 文件</b><p>图片、视频、电子书（PDF / EPUB / MOBI）、文档、音频都能传<br>选完自动加密上传云端，换设备登录同一账号就能下载 · 单文件最大 80MB（大视频建议 50MB 内）</p></div>
+<input type="file" id="file" multiple hidden>
 <div id="migrate" class="banner" hidden></div>
 <div id="queue"></div>
 <div class="row"><input type="search" id="q" placeholder="搜索文件名…">
@@ -69,7 +69,7 @@ input[type=search]{flex:1;min-width:140px}
 <select id="fmt" title="下载或转存时转换格式"><option value="">原格式</option><option value="image/jpeg">转 JPG</option><option value="image/png">转 PNG</option><option value="image/webp">转 WebP</option></select>
 <select id="resize" title="改图片大小：上传、下载、转存时按最长边缩放"><option value="0">原尺寸</option><option value="1920">最长边 1920</option><option value="1280">最长边 1280</option><option value="800">最长边 800</option><option value="480">最长边 480</option></select>
 <button id="refresh">🔄 同步</button><button id="dlAll">⬇ 下载全部</button></div>
-<div class="grid" id="grid"></div><div class="empty" id="empty" hidden>还没有图片，点上面选一张。</div>
+<div class="grid" id="grid"></div><div class="empty" id="empty" hidden>还没有文件，点上面选图片、视频或电子书。</div>
 <p class="warn">☁️ 图片先在你的设备上用密码加密，再存进私有云端库；云端只有密文，没有账号密码谁都看不到。账号密码不要给别人——给了对方就能看全部图片。</p>
 </main>
 <div id="toast"></div>
@@ -85,6 +85,19 @@ const fmt=n=>n>1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024
 const b64=buf=>{const u=new Uint8Array(buf);let s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(s)};
 const unb64=s=>Uint8Array.from(atob(String(s).replace(/\s/g,'')),c=>c.charCodeAt(0)).buffer;
 const enc8=s=>new TextEncoder().encode(s),dec8=b=>new TextDecoder().decode(b);
+const extOf=n=>(String(n).split('.').pop()||'').toLowerCase();
+function kindOf(name,type=''){
+ const e=extOf(name);
+ if(type.startsWith('image/')||['jpg','jpeg','png','gif','webp','svg','heic','bmp','avif'].includes(e))return'image';
+ if(type.startsWith('video/')||['mp4','mov','webm','mkv','avi','m4v','3gp'].includes(e))return'video';
+ if(type.startsWith('audio/')||['mp3','wav','m4a','aac','flac','ogg'].includes(e))return'audio';
+ if(['epub','mobi','azw','azw3','pdf','txt','fb2','cbz','cbr'].includes(e))return'ebook';
+ if(['doc','docx','xls','xlsx','ppt','pptx','md','csv','rtf','odt'].includes(e))return'doc';
+ if(['zip','rar','7z','tar','gz'].includes(e))return'zip';
+ return'file'}
+const KIND_ICON={video:'🎬',audio:'🎵',ebook:'📚',doc:'📄',zip:'🗜️',file:'📁'};
+const KIND_NAME={image:'图片',video:'视频',audio:'音频',ebook:'电子书',doc:'文档',zip:'压缩包',file:'文件'};
+const kind=x=>x.kind||kindOf(x.name,x.type||'');
 
 // ---- 密码派生：PBKDF2 60万轮 -> 保险柜钥匙 + 图片钥匙 ----
 async function deriveKeys(password,saltB64,iter){
@@ -264,12 +277,18 @@ function render(){
  let a=items.filter(x=>x.name.toLowerCase().includes($('q').value.toLowerCase()));
  const s=$('sort').value;
  a.sort((x,y)=>s==='name'?x.name.localeCompare(y.name):s==='old'?(x.ts-y.ts):(y.ts-x.ts));
- $('count').textContent=`${account} · 共 ${items.length} 张`;
+ $('count').textContent=`${account} · 共 ${items.length} 个文件`;
  $('empty').hidden=a.length>0;
- $('grid').innerHTML=a.map(x=>{const pic=x.src||x.thumb;return `<div class="card">${pic?`<a href="${esc(x.src||'#')}" data-open="${esc(x.id)}" target="_blank"><img loading="lazy" decoding="async" src="${esc(pic)}"></a>`:'<div style="height:130px;display:grid;place-items:center;color:#94a3b8">同步中…</div>'}
- <div class="meta"><b>${esc(x.name)}</b>${fmt(x.size)}<br><span class="badge">☁️ 云端私有</span></div>
+ $('grid').innerHTML=a.map(x=>{const k=kind(x),pic=x.src||x.thumb;
+  const head=k==='image'
+   ?(pic?`<a href="${esc(x.src||'#')}" data-open="${esc(x.id)}" target="_blank"><img loading="lazy" decoding="async" src="${esc(pic)}"></a>`:'<div style="height:130px;display:grid;place-items:center;color:#94a3b8">同步中…</div>')
+   :(k==='video'&&x.src?`<video controls preload="metadata" playsinline src="${esc(x.src)}" style="width:100%;height:130px;object-fit:cover;background:#000"></video>`
+     :k==='audio'&&x.src?`<div style="height:130px;display:grid;place-items:center;background:#16263f;padding:10px"><audio controls preload="metadata" src="${esc(x.src)}" style="width:100%"></audio></div>`
+     :`<a href="#" data-open="${esc(x.id)}" style="text-decoration:none"><div style="height:130px;display:grid;place-items:center;background:#16263f;${x.thumb?`background-image:url(${x.thumb});background-size:cover;background-position:center`:''}"><span style="font-size:44px;text-shadow:0 2px 8px #000">${KIND_ICON[k]||'📁'}</span></div></a>`);
+  return `<div class="card">${head}
+ <div class="meta"><b>${esc(x.name)}</b>${fmt(x.size)} · ${KIND_NAME[kind(x)]}${extOf(x.name)?' · '+esc(extOf(x.name).toUpperCase()):''}<br><span class="badge">☁️ 云端私有</span></div>
  <div class="actions"><button class="dl" data-act="dl" data-id="${esc(x.id)}">⬇ 下载</button>
- <button data-act="conv" data-id="${esc(x.id)}">转格式</button>
+ ${kind(x)==='image'?`<button data-act="conv" data-id="${esc(x.id)}">转格式</button>`:''}
  <button data-act="del" data-id="${esc(x.id)}">删除</button></div></div>`}).join('');
 }
 let renderQueued=false;
@@ -278,7 +297,9 @@ function renderSoon(){if(renderQueued)return;renderQueued=true;
 $('grid').onclick=e=>{const a=e.target.closest('a[data-open]');
  if(a&&a.getAttribute('href')==='#'){e.preventDefault();
   const x=items.find(i=>i.id===a.dataset.open);
-  if(x){toast('加载原图…');ensureBlob(x).then(()=>{render();window.open(x.src,'_blank')}).catch(err=>toast('加载失败：'+err.message))}return}
+  if(x){const k=kind(x);toast(k==='video'?'加载视频…':k==='image'?'加载原图…':'加载文件…');
+   ensureBlob(x).then(()=>{render();
+    if(k!=='video'&&k!=='audio')window.open(x.src,'_blank')}).catch(err=>toast('加载失败：'+err.message))}return}
  const b=e.target.closest('button');if(!b)return;
  const x=items.find(i=>i.id===b.dataset.id);if(!x)return;
  if(b.dataset.act==='dl')download(x);else if(b.dataset.act==='conv')convertAndSave(x);else del(x)};
@@ -289,7 +310,7 @@ async function ensureBlob(x){
  const buf=await gh(`/repos/${OWNER}/${PRIV}/contents/${x.path}`,{},true);
  if(!buf)throw new Error('云端文件不存在');
  const plain=await decBytes(imgKey,buf);
- x.blob=new Blob([plain],{type:x.type||'image/jpeg'});x.src=URL.createObjectURL(x.blob);
+ x.blob=new Blob([plain],{type:x.type||'application/octet-stream'});x.src=URL.createObjectURL(x.blob);
  cachePut({id:x.id,blob:x.blob});return x.blob;
 }
 async function makeThumb(blob){
@@ -304,13 +325,26 @@ async function makeThumb(blob){
   if(!t||t.size>24000)return null;
   return 'data:image/jpeg;base64,'+b64(await t.arrayBuffer())}catch(e){return null}
 }
+async function makeVideoThumb(blob){
+ return new Promise(res=>{
+  const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='metadata';
+  const url=URL.createObjectURL(blob);let done=false;
+  const finish=t=>{if(done)return;done=true;URL.revokeObjectURL(url);res(t)};
+  setTimeout(()=>finish(null),6000);
+  v.onloadeddata=()=>{try{v.currentTime=Math.min(1,(v.duration||2)/3)}catch(e){finish(null)}};
+  v.onseeked=()=>{try{const sc=Math.min(1,240/Math.max(v.videoWidth,v.videoHeight));
+    const c=document.createElement('canvas');c.width=Math.max(1,Math.round(v.videoWidth*sc));c.height=Math.max(1,Math.round(v.videoHeight*sc));
+    c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+    c.toBlob(async t=>finish(t&&t.size<=24000?'data:image/jpeg;base64,'+b64(await t.arrayBuffer()):null),'image/jpeg',.55);
+   }catch(e){finish(null)}};
+  v.onerror=()=>finish(null);v.src=url})}
 async function hydrate(){
  // 先一次性读本机缓存（一个事务），有缓存的立刻显示，不逐张等数据库
  const cached=new Map((await cacheAll()).map(c=>[c.id,c.blob]));
  let shown=false;
  for(const x of items)if(!x.src&&cached.has(x.id)){x.blob=cached.get(x.id);x.src=URL.createObjectURL(x.blob);shown=true}
  if(shown)render();
- const missing=items.filter(x=>!x.blob);
+ const missing=items.filter(x=>!x.blob&&kind(x)==='image'); // 视频/电子书/文件不自动下载，点开或下载时才拉，同步才快
  let i=0,thumbDirty=false;
  const worker=async()=>{while(i<missing.length){const x=missing[i++];
   try{await ensureBlob(x);renderSoon();
@@ -346,6 +380,7 @@ async function convertBlob(blob,mime,name,maxDim=0){
  return{blob:out,name:name.replace(/\.[^.]+$/,'')+'.'+FMT_EXT[mime]};
 }
 async function convertAndSave(x){
+ if(kind(x)!=='image')return toast('只有图片能转格式/改大小，视频和电子书直接下载');
  const mime=$('fmt').value,maxDim=+$('resize').value||0;
  if(!mime&&!maxDim)return toast('先在上面选转格式或改大小（最长边），再点转格式');
  if(mime&&(x.type||'')===mime&&!maxDim)return toast('这张已经是 '+FMT_EXT[mime].toUpperCase()+' 了');
@@ -355,16 +390,17 @@ async function convertAndSave(x){
   toast('✅ 已'+(mime?'转成 '+FMT_EXT[mime].toUpperCase():'')+(maxDim?' 改到最长边 '+maxDim:'')+' 存云端（原图保留）'+(x.type==='image/gif'?'，动图转成了静态图':''));
  }catch(e){toast('转格式失败：'+e.message)}}
 async function download(x){toast('下载中…');
- try{const{blob,name}=await convertBlob(await ensureBlob(x),$('fmt').value,x.name,+$('resize').value||0);
+ try{const raw=await ensureBlob(x);
+  const{blob,name}=kind(x)==='image'?await convertBlob(raw,$('fmt').value,x.name,+$('resize').value||0):{blob:raw,name:x.name};
   x={...x,name};
   const file=new File([blob],x.name,{type:blob.type||'image/jpeg'});
   if(/iPhone|iPad|Android/i.test(navigator.userAgent)&&navigator.canShare&&navigator.canShare({files:[file]})){
-   await navigator.share({files:[file],title:x.name});toast('选「存储图像」即可保存到相册');return}
+   await navigator.share({files:[file],title:x.name});toast(kind(x)==='image'?'选「存储图像」即可保存到相册':'选「存储到文件」即可保存');return}
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=x.name;
   document.body.append(a);a.click();a.remove();toast('已开始下载');
  }catch(e){if(e.name==='AbortError')return;toast('下载失败：'+e.message)}}
-$('dlAll').onclick=async()=>{if(!items.length)return toast('还没有图片');
- if(!confirm(`下载全部 ${items.length} 张？会逐张保存。`))return;
+$('dlAll').onclick=async()=>{if(!items.length)return toast('还没有文件');
+ if(!confirm(`下载全部 ${items.length} 个文件？会逐个保存。`))return;
  for(let i=0;i<items.length;i++){toast(`下载 ${i+1}/${items.length}…`);await download(items[i]);
   await new Promise(r=>setTimeout(r,600))}toast('全部下载完成')};
 async function del(x){
@@ -398,23 +434,29 @@ async function compress(file){
 async function uploadCloud(blob,name,ts,deferIndex=false){
  const id=(ts||Date.now())+'-'+Math.random().toString(36).slice(2,9);
  const path='data/'+id+'.bin';
- const [enc,thumb]=await Promise.all([encBytes(imgKey,await blob.arrayBuffer()),makeThumb(blob)]);
+ const k=kindOf(name,blob.type||'');
+ const [enc,thumb]=await Promise.all([encBytes(imgKey,await blob.arrayBuffer()),
+  k==='image'?makeThumb(blob):k==='video'?makeVideoThumb(blob):Promise.resolve(null)]);
  await ghPut(path,enc,'wenpic upload '+id,null);
- const meta={id,name,size:blob.size,type:blob.type||'image/jpeg',ts:ts||Date.now(),path};
+ const meta={id,name,size:blob.size,type:blob.type||'application/octet-stream',kind:k,ts:ts||Date.now(),path};
  if(thumb)meta.thumb=thumb; // 缩略图随加密索引走：同步一次请求就能显示，不用下原图
  items.unshift({...meta,blob,src:URL.createObjectURL(blob)});
  if(!deferIndex)await saveIndex(); // 版本冲突时 saveIndex 内部合并另一台的新图再重试
  cachePut({id,blob});renderSoon();return id;
 }
 async function handle(files){
- files=files.filter(f=>f.type.startsWith('image/'));if(!files.length)return;
+ files=[...files];if(!files.length)return;
+ const tooBig=files.filter(f=>f.size>80*1048576);
+ if(tooBig.length)toast('⚠️ '+tooBig.map(f=>f.name).join('、')+' 超过 80MB，传不了（免费云端单文件上限），请先压缩或剪短',6000);
+ files=files.filter(f=>f.size<=80*1048576);if(!files.length)return;
  uploading++;
  try{let i=0,ok=0;
   const worker=async()=>{while(i<files.length){const f=files[i++];
    const row=document.createElement('div');row.className='q';
-   row.innerHTML=`<img src="${URL.createObjectURL(f)}"><div style="flex:1">${esc(f.name)}<div class="bar"><i></i></div></div><span>处理中…</span>`;
+   const fk=kindOf(f.name,f.type||'');
+   row.innerHTML=`${fk==='image'?`<img src="${URL.createObjectURL(f)}">`:`<span style="font-size:34px;width:52px;text-align:center">${KIND_ICON[fk]||'📁'}</span>`}<div style="flex:1">${esc(f.name)}<div class="bar"><i></i></div></div><span>处理中…</span>`;
    $('queue').append(row);const bar=row.querySelector('i'),st=row.querySelector('span');
-   try{const{blob,name}=await compress(f);bar.style.width='40%';st.textContent='☁️ 加密上传中…';
+   try{const{blob,name}=fk==='image'?await compress(f):{blob:f,name:f.name};bar.style.width='40%';st.textContent='☁️ 加密上传中…';
     await uploadCloud(blob,name,null,true);bar.style.width='100%';st.textContent='✅ 已上传';ok++;
    }catch(e){st.textContent='❌ '+e.message}
    setTimeout(()=>row.remove(),3500)}};
@@ -427,7 +469,7 @@ $('file').onchange=e=>{handle([...e.target.files]);e.target.value=''};
 ['dragover','dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();
  drop.classList.toggle('on',ev==='dragover');if(ev==='drop')handle([...e.dataTransfer.files])}));
 addEventListener('paste',e=>{if(!token)return;
- const f=[...e.clipboardData.files].filter(x=>x.type.startsWith('image/'));if(f.length)handle(f)});
+ const f=[...e.clipboardData.files];if(f.length)handle(f)});
 $('q').oninput=render;$('sort').onchange=render;
 try{$('fmt').value=localStorage.getItem('wenpic-fmt')||''}catch(e){}
 $('fmt').onchange=()=>{try{localStorage.setItem('wenpic-fmt',$('fmt').value)}catch(e){}
@@ -444,7 +486,7 @@ async function refresh(silent=false){
  try{
   const remote=await loadIndex();
   if(remote===null){lastSync=Date.now();render();hydrate();
-   if(!silent)toast('✅ 已是最新 '+items.length+' 张');return true}
+   if(!silent)toast('✅ 已是最新 '+items.length+' 个文件');return true}
   const remoteIds=new Set(remote.map(r=>r.id));
   const byId=new Map(remote.map(r=>[r.id,r]));
   // 本机刚传还没进云端索引的保留；云端已删（以前同步到过、现在没了）的跟着删
@@ -453,7 +495,7 @@ async function refresh(silent=false){
   items=[...byId.values()].filter(x=>!deletedIds.has(x.id));
   knownIds=remoteIds;lastSync=Date.now();
   render();hydrate();checkMigrate();
-  if(!silent)toast('✅ 已同步 '+items.length+' 张');
+  if(!silent)toast('✅ 已同步 '+items.length+' 个文件');
   return true;
  }catch(e){ // 同步失败绝不退出账号：留在图库里，点同步重试即可
   lastSync=Date.now();render();
