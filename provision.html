@@ -1,0 +1,49 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>WenPic 开通工具（后台用）</title>
+<style>body{font-family:-apple-system,"PingFang SC",sans-serif;background:#0b1220;color:#e8eefc;margin:0;padding:20px}
+main{max-width:640px;margin:auto}textarea,input{width:100%;background:#16263f;color:#e8eefc;border:1px solid #2b4166;border-radius:10px;padding:10px;margin:6px 0 14px;box-sizing:border-box}
+button{background:#0284c7;color:#fff;border:0;border-radius:10px;padding:13px;width:100%;font-weight:700;cursor:pointer}
+.muted{color:#94a3b8;font-size:13px;line-height:1.7}label{font-size:13px;color:#aebdd6}</style></head><body><main>
+<h2>WenPic 开通工具</h2>
+<p class="muted">后台开通专用。本页不联网（CSP 禁止一切网络请求）：把云端钥匙加密给用户开通码里的公钥，生成 vault.json。钥匙只在本页内存里处理，不上传、不保存。</p>
+<label>用户发来的加密开通码（WENPIC-SETUP:…）</label><textarea id="code" rows="5"></textarea>
+<label>云端钥匙（fine-grained token，只授权 wenpic-private 私有库 Contents 读写）</label><input type="password" id="tok" autocomplete="off">
+<button id="go">生成 vault.json</button>
+<label style="display:block;margin-top:16px">vault.json（下载后提交到 wenpic-cloud 仓库根目录）</label><textarea id="out" rows="6" readonly></textarea>
+<button id="dl" hidden>⬇ 下载 vault.json</button>
+<p class="muted" id="msg"></p>
+</main><script>
+'use strict';
+const $=id=>document.getElementById(id);
+const b64=buf=>{const u=new Uint8Array(buf);let s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode(...u.subarray(i,i+32768));return btoa(s)};
+const unb64=s=>Uint8Array.from(atob(String(s).replace(/\s/g,'')),c=>c.charCodeAt(0)).buffer;
+const enc8=s=>new TextEncoder().encode(s),dec8=b=>new TextDecoder().decode(b);
+async function encBytes(key,buf){const iv=crypto.getRandomValues(new Uint8Array(12));
+ const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,buf);
+ const out=new Uint8Array(12+ct.byteLength);out.set(iv);out.set(new Uint8Array(ct),12);return out.buffer}
+$('go').onclick=async()=>{
+ try{
+  const raw=$('code').value.trim().replace(/^WENPIC-SETUP:/,'');
+  const code=JSON.parse(dec8(unb64(raw)));
+  if(code.version!==2||!code.pub||!code.encPriv||!code.check)throw new Error('开通码不对');
+  const tok=$('tok').value.trim();if(!tok)throw new Error('请填云端钥匙');
+  const pub=await crypto.subtle.importKey('jwk',code.pub,{name:'ECDH',namedCurve:'P-256'},false,[]);
+  const eph=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+  const bits=await crypto.subtle.deriveBits({name:'ECDH',public:pub},eph.privateKey,256);
+  const hk=await crypto.subtle.importKey('raw',bits,'HKDF',false,['deriveKey']);
+  const tk=await crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:new Uint8Array(0),info:enc8('wenpic-token')},hk,{name:'AES-GCM',length:256},false,['encrypt']);
+  const vault={version:2,account:code.account,salt:code.salt,iter:code.iter,
+   encPriv:code.encPriv,check:code.check,
+   tokenEnc:{eph:await crypto.subtle.exportKey('jwk',eph.publicKey),
+             data:b64(await encBytes(tk,enc8(tok)))}};
+  $('out').value=JSON.stringify(vault);
+  $('tok').value='';$('dl').hidden=false;
+  $('msg').textContent='✅ 已生成。账号 '+code.account+'。下载 vault.json 提交到 wenpic-cloud 仓库根目录，用户即可用账号密码登录。';
+ }catch(e){$('msg').textContent='❌ '+e.message}
+};
+$('dl').onclick=()=>{const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([$('out').value],{type:'application/json'}));
+ a.download='vault.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)};
+</script></body></html>
