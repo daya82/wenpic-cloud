@@ -13,7 +13,7 @@ input[type=search]{flex:1;min-width:140px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
 .card{background:#101c30;border:1px solid #22304d;border-radius:14px;overflow:hidden}.card img{width:100%;height:130px;object-fit:cover;display:block;background:#1e293b}
 .meta{padding:9px;font-size:12px;color:#aebdd6;word-break:break-all}.meta b{color:#e8eefc;display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.actions{display:flex;gap:6px;padding:0 9px 10px}.actions button{flex:1;padding:7px 2px;font-size:12px}
+.actions{display:flex;gap:6px;padding:0 9px 10px;flex-wrap:wrap}.actions button{flex:1 1 40%;padding:8px 2px;font-size:12px}.actions button.dl{background:#0284c7;border-color:#0284c7;font-weight:700}
 #queue{display:grid;gap:8px;margin:12px 0}.q{display:flex;gap:10px;align-items:center;background:#101c30;padding:8px;border-radius:12px;font-size:13px}.q img{width:52px;height:52px;object-fit:cover;border-radius:8px}
 .bar{height:6px;background:#22304d;border-radius:9px;overflow:hidden;flex:1}.bar i{display:block;height:100%;background:#38bdf8;width:0}
 dialog{background:#101c30;color:#e8eefc;border:1px solid #33507e;border-radius:16px;max-width:92vw;width:520px}dialog::backdrop{background:rgba(0,0,0,.7)}
@@ -27,7 +27,7 @@ dialog input{width:100%;margin:8px 0}dialog a{color:#38bdf8}.warn{color:#fbbf24;
 <div class="drop" id="drop"><b>📷 点这里选图片上传</b><p>也可拖拽 / 粘贴截图 · 自动压缩到 1920px · 上传后永久保存在 GitHub 仓库</p></div>
 <input type="file" id="file" accept="image/*" multiple hidden>
 <div id="queue"></div>
-<div class="row"><input type="search" id="q" placeholder="搜索文件名…"><select id="sort"><option value="new">最新在前</option><option value="old">最旧在前</option><option value="name">按名称</option></select><button id="refresh">刷新</button></div>
+<div class="row"><input type="search" id="q" placeholder="搜索文件名…"><select id="sort"><option value="new">最新在前</option><option value="old">最旧在前</option><option value="name">按名称</option></select><button id="refresh">刷新</button><button id="dlAll">⬇ 下载全部</button></div>
 <div class="grid" id="grid"></div><div class="empty" id="empty" hidden>还没有图片，先上传一张。</div>
 <p class="warn">⚠️ 图片存放在公开仓库，拿到链接的人都能看，不要上传隐私图片。单张建议压缩后 &lt; 5MB；仓库建议控制在 1GB 内，够存约 2000–5000 张压缩图。</p>
 </main>
@@ -60,8 +60,21 @@ function render(){let a=items.filter(x=>x.name.toLowerCase().includes($('q').val
  $('empty').hidden=a.length>0;
  $('grid').innerHTML=a.map(x=>`<div class="card"><a href="${cdn(x.path)}" target="_blank"><img loading="lazy" src="${cdn(x.path)}" onerror="this.src='${raw(x.path)}'"></a>
  <div class="meta"><b>${x.name}</b>${fmt(x.size)}</div>
- <div class="actions"><button onclick="copy('${cdn(x.path)}')">复制链接</button><button onclick="copy('![${x.name}](${cdn(x.path)})')">Markdown</button><button onclick="del('${x.path}')">删除</button></div></div>`).join('')}
+ <div class="actions"><button class="dl" onclick="download('${x.path}','${x.name}')">⬇ 下载</button><button onclick="copy('${cdn(x.path)}')">复制链接</button><button onclick="copy('![${x.name}](${cdn(x.path)})')">Markdown</button><button onclick="del('${x.path}')">删除</button></div></div>`).join('')}
 async function copy(s){try{await navigator.clipboard.writeText(s);toast('已复制链接')}catch{prompt('复制这个链接',s)}}
+async function fetchBlob(p){for(const u of[cdn(p),raw(p)]){try{const r=await fetch(u);if(r.ok)return await r.blob()}catch{}}throw new Error('网络失败，稍后重试')}
+async function download(p,name){toast('下载中…');
+ try{const blob=await fetchBlob(p);
+  const file=new File([blob],name,{type:blob.type||'image/jpeg'});
+  if(/iPhone|iPad|Android/i.test(navigator.userAgent)&&navigator.canShare&&navigator.canShare({files:[file]})){
+   await navigator.share({files:[file],title:name});toast('选「存储图像」即可保存');return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast('已开始下载');
+ }catch(e){if(e.name==='AbortError')return;toast('下载失败，改为打开原图，长按保存');window.open(cdn(p),'_blank')}}
+$('dlAll').onclick=async()=>{if(!items.length)return toast('还没有图片');
+ if(!confirm(`下载全部 ${items.length} 张？会逐张保存。`))return;
+ for(let i=0;i<items.length;i++){toast(`下载 ${i+1}/${items.length}…`);await download(items[i].path,items[i].name);
+  await new Promise(r=>setTimeout(r,600))}toast('全部下载完成')};
 async function del(p){if(!token())return openSet();if(!confirm('删除这张图片？'))return;
  try{const f=await api(`/repos/${OWNER}/${REPO}/contents/${p}`);await api(`/repos/${OWNER}/${REPO}/contents/${p}`,{method:'DELETE',body:JSON.stringify({message:'delete '+p,sha:f.sha,branch:BRANCH})});toast('已删除');load()}catch(e){toast('删除失败：'+e.message)}}
 function openSet(){$('token').value=token();$('dlg').showModal()}
