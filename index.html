@@ -289,7 +289,7 @@ function render(){
   return `<div class="card">${head}
  <div class="meta"><b>${esc(x.name)}</b>${fmt(x.size)} · ${KIND_NAME[kind(x)]}${extOf(x.name)?' · '+esc(extOf(x.name).toUpperCase()):''}<br><span class="badge">☁️ 云端私有</span></div>
  <div class="actions"><button class="dl" data-act="dl" data-id="${esc(x.id)}">⬇ 下载</button>
- ${kind(x)==='image'?`<button data-act="conv" data-id="${esc(x.id)}">转格式</button>`:''}
+ ${kind(x)==='image'?`<button data-act="conv" data-id="${esc(x.id)}">转格式</button>`:kind(x)==='video'?`<button data-act="conv" data-id="${esc(x.id)}">压缩</button>`:''}
  <button data-act="del" data-id="${esc(x.id)}">删除</button></div></div>`}).join('');
 }
 let renderQueued=false;
@@ -393,7 +393,14 @@ async function convertBlob(blob,mime,name,maxDim=0,targetKB=0){
  return{blob:out,name:name.replace(/\.[^.]+$/,'')+'.'+FMT_EXT[outMime]};
 }
 async function convertAndSave(x){
- if(kind(x)!=='image')return toast('只有图片能转格式/改大小，视频和电子书直接下载');
+ if(kind(x)==='video'){const targetKB=$('kbOn').checked?+$('kb').value:0;
+  if(!targetKB)return toast('先勾选「压文件大小」并拖到目标 KB，再点压缩');
+  toast('🎬 压缩视频中（实时转码，勿关页面）…',8000);
+  try{const raw=await ensureBlob(x);
+   const{blob,name}=await compressVideo(new File([raw],x.name,{type:raw.type}),targetKB,pc=>toast('🎬 压缩视频 '+pc+'%',2000));
+   await uploadCloud(blob,name);toast('✅ 视频已压到 '+fmt(blob.size)+' 存云端（尺寸不变，原视频保留）');
+  }catch(e){toast('视频压缩失败：'+e.message)}return}
+ if(kind(x)!=='image')return toast('只有图片能转格式/改大小，电子书直接下载');
  const mime=$('fmt').value,maxDim=+$('resize').value||0,targetKB=($('kbOn').checked?+$('kb').value:0);
  if(!mime&&!maxDim&&!targetKB)return toast('先在上面选转格式、改尺寸或压文件大小（KB），再点转格式');
  if(mime&&(x.type||'')===mime&&!maxDim&&!targetKB)return toast('这张已经是 '+FMT_EXT[mime].toUpperCase()+' 了');
@@ -404,7 +411,7 @@ async function convertAndSave(x){
  }catch(e){toast('转格式失败：'+e.message)}}
 async function download(x){toast('下载中…');
  try{const raw=await ensureBlob(x);
-  const{blob,name}=kind(x)==='image'?await convertBlob(raw,$('fmt').value,x.name,+$('resize').value||0,($('kbOn').checked?+$('kb').value:0)):{blob:raw,name:x.name};
+  const{blob,name}=kind(x)==='image'?await convertBlob(raw,$('fmt').value,x.name,+$('resize').value||0,($('kbOn').checked?+$('kb').value:0)):kind(x)==='video'&&$('kbOn').checked?await compressVideo(new File([raw],x.name,{type:raw.type}),+$('kb').value):{blob:raw,name:x.name};
   x={...x,name};
   const file=new File([blob],x.name,{type:blob.type||'image/jpeg'});
   if(/iPhone|iPad|Android/i.test(navigator.userAgent)&&navigator.canShare&&navigator.canShare({files:[file]})){
@@ -446,6 +453,35 @@ async function compress(file){
   const ext=outType==='image/png'?'png':outType==='image/webp'?'webp':'jpg';
   return{blob,name:file.name.replace(/\.[^.]+$/,'')+'.'+ext}}
  catch(e){return{blob:file,name:file.name}}}
+async function compressVideo(file,targetKB,onProg){
+ if(!targetKB||file.size<=targetKB*1024)return{blob:file,name:file.name};
+ if(!window.MediaRecorder)throw new Error('这台浏览器不支持视频压缩，换 Chrome/Edge 再传');
+ const url=URL.createObjectURL(file),v=document.createElement('video');
+ v.muted=true;v.playsInline=true;v.src=url;
+ await new Promise((res,rej)=>{v.onloadedmetadata=res;v.onerror=()=>rej(new Error('视频读不开，无法压缩'))});
+ const dur=v.duration;if(!dur||!isFinite(dur))throw new Error('视频时长读不到，无法压缩');
+ const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight; // 尺寸不变
+ const ctx=c.getContext('2d');
+ const stream=c.captureStream(30);
+ try{const ac=new AudioContext(),src=ac.createMediaElementSource(v),dst=ac.createMediaStreamDestination();
+  src.connect(dst);dst.stream.getAudioTracks().forEach(t=>stream.addTrack(t));v.muted=false;v.volume=0}catch(e){}
+ const mime=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4'].find(m=>MediaRecorder.isTypeSupported(m));
+ if(!mime)throw new Error('这台浏览器不支持视频压缩编码');
+ const bps=Math.max(60000,Math.floor(targetKB*1024*8/dur*.9));
+ const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:bps,audioBitsPerSecond:64000});
+ const chunks=[];rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+ const done=new Promise(res=>rec.onstop=res);
+ rec.start(500);await v.play();
+ await new Promise(res=>{const draw=()=>{ctx.drawImage(v,0,0,c.width,c.height);
+   if(onProg)onProg(Math.min(99,Math.round(v.currentTime/dur*100)));
+   if(v.ended||v.paused&&v.currentTime>=dur-.1)return res();requestAnimationFrame(draw)};draw();
+  v.onended=res});
+ rec.stop();await done;URL.revokeObjectURL(url);
+ const ext=mime.includes('mp4')?'mp4':'webm';
+ const blob=new Blob(chunks,{type:mime.split(';')[0]});
+ if(!blob.size)throw new Error('视频压缩失败');
+ return{blob:blob.size<file.size?blob:file,name:file.name.replace(/\.[^.]+$/,'')+'.'+ext};
+}
 async function uploadCloud(blob,name,ts,deferIndex=false){
  const id=(ts||Date.now())+'-'+Math.random().toString(36).slice(2,9);
  const path='data/'+id+'.bin';
@@ -471,7 +507,7 @@ async function handle(files){
    const fk=kindOf(f.name,f.type||'');
    row.innerHTML=`${fk==='image'?`<img src="${URL.createObjectURL(f)}">`:`<span style="font-size:34px;width:52px;text-align:center">${KIND_ICON[fk]||'📁'}</span>`}<div style="flex:1">${esc(f.name)}<div class="bar"><i></i></div></div><span>处理中…</span>`;
    $('queue').append(row);const bar=row.querySelector('i'),st=row.querySelector('span');
-   try{const{blob,name}=fk==='image'?await compress(f):{blob:f,name:f.name};bar.style.width='40%';st.textContent='☁️ 加密上传中…';
+   try{const{blob,name}=fk==='image'?await compress(f):fk==='video'&&$('kbOn').checked?(st.textContent='🎬 压缩视频中（实时转码，勿关页面）…',await compressVideo(f,+$('kb').value,pc=>st.textContent='🎬 压缩视频 '+pc+'%（勿关页面）')):{blob:f,name:f.name};bar.style.width='40%';st.textContent='☁️ 加密上传中…';
     await uploadCloud(blob,name,null,true);bar.style.width='100%';st.textContent='✅ 已上传';ok++;
    }catch(e){st.textContent='❌ '+e.message}
    setTimeout(()=>row.remove(),3500)}};
