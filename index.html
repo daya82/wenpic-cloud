@@ -180,6 +180,7 @@ async function loadIndex(){
  return parseIndexBuf(buf);
 }
 async function saveIndex(){
+ if(!items.length){const r=await loadIndex().catch(()=>null);if(r&&r.length){items=r;render();throw new Error('已恢复云端 '+r.length+' 个文件，未用空列表覆盖')}}
  const write=async()=>{
   const buf=await encBytes(imgKey,enc8(JSON.stringify({items:items.map(({blob,src,...m})=>m)})));
   indexSha=await ghPut('index.enc',buf,'wenpic index',indexSha);indexEtag=null;
@@ -541,7 +542,8 @@ async function refresh(silent=false){
  refreshing=true;
  if(!silent)toast('同步中…');
  try{
-  const remote=await loadIndex();
+  let remote=await loadIndex();
+  if(remote===null&&!items.length){indexEtag=null;remote=await loadIndex()}
   if(remote===null){lastSync=Date.now();render();hydrate();
    if(!silent)toast('✅ 已是最新 '+items.length+' 个文件');return true}
   const remoteIds=new Set(remote.map(r=>r.id));
@@ -580,7 +582,7 @@ async function checkMigrate(){
   el.hidden=true;toast('✅ 本机旧图已同步云端')};
 }
 async function enterCloud(acct,tok,key,remember){
- account=acct;token=tok;imgKey=key;
+ account=acct;token=tok;imgKey=key;indexEtag=null;indexSha=null;items=[];knownIds=new Set();
  show('appView');render();
  // 同步和记住登录并行，不让写会话挡在同步前面
  const rememberP=(remember===true||remember==='keep')?rememberSession():clearSessionData().then(()=>true);
@@ -617,7 +619,7 @@ $('loginBtn').onclick=async()=>{
 };
 $('pwd').addEventListener('keydown',e=>{if(e.key==='Enter')$('loginBtn').click()});
 $('logout').onclick=async()=>{await clearSessionData();
- token='';imgKey=null;items=[];knownIds=new Set();deletedIds=new Set();lastSync=0;
+ token='';imgKey=null;items=[];knownIds=new Set();deletedIds=new Set();lastSync=0;indexEtag=null;indexSha=null;
  show('loginView');toast('已退出')};
 $('toSetup').onclick=()=>show('setupView');
 $('setupBack').onclick=()=>show('loginView');
